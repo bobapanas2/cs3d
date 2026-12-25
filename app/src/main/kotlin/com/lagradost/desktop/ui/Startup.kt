@@ -288,7 +288,7 @@ fun StartupReveal(content: @Composable () -> Unit) {
                 val track = c.text.copy(alpha = 0.10f)
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     // the logo sits exactly where the native splash showed it
-                    if (logo != null) Image(logo, "CloudStream", Modifier.size(Startup.LOGO_DP.dp))
+                    if (logo != null) Image(logo, com.lagradost.desktop.AppInfo.SHORT_NAME, Modifier.size(Startup.LOGO_DP.dp))
                     Box(Modifier.height(28.dp))
                     // one slim indeterminate line
                     StartupProgressLine(

@@ -161,6 +161,10 @@ fun ExtensionsScreen() {
     val installedCount = snapshot.installedCount
 
     LaunchedEffect(Unit) {
+        // Lazy startup deferred the other extensions; opening this page is where they are managed, so load them
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { PluginManager.ensureAllPluginsLoaded(ctx) }
+        }
         ext.loadRepositories()
         ext.loadStats()
         // the icons of the installed plugins (the Installed page has none of its own)

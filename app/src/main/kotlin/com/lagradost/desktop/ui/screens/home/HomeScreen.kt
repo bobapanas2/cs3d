@@ -579,7 +579,7 @@ private fun HeroSkeleton(height: Dp, pending: SearchResponse?) {
 internal fun HomeHero(all: List<LoadResponse>, height: Dp, compact: Boolean, width: Dp, scroll: () -> Float, onCompose: (() -> Unit)? = null) {
     if (onCompose != null) androidx.compose.runtime.SideEffect(onCompose)
     // as many titles as the strip has room for (the slices stay clear of the buttons at the left), at most the eight the page loads
-    val cap = if (compact) 8 else (((width - gutter * 2 - 300.dp - 168.dp) / 62.dp).toInt() + 1).coerceIn(3, 8)
+    val cap = 3
     val items = remember(all, all.size, cap) { all.take(cap) }
     var index by remember { mutableStateOf(0) }
     val source = rememberInteraction()

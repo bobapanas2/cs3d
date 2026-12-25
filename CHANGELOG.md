@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased (fork Boba)
+
+- **Rebranded as Boba Cloudstream Windows.** Public fork of CS3D (lelouchcodes11/cs3d), built on CloudStream, GPL-3.0, not an official release; upstream credits, LICENSE/NOTICE and the TMDB disclaimer are kept. The in-app updater now points at the fork (bobapanas2/cs3d) instead of upstream, upstream donation/community/CS3D Web links were removed, and the installer got a fresh AppId/upgrade UUID plus a boba icon so it can sit beside an original CS3D install. The data folder (`%APPDATA%\CloudStream`) and the `cloudstreamapp://` deep links are unchanged on purpose, so existing settings, accounts and extensions carry over.
+
 ## 1.5.0
 
 - **Much faster startup, compiled binary resources, and no white launch flash.** Compiled Android resources into a tiered lazy-loaded binary table, cut JVM startup work, loaded BouncyCastle lazily only for in-process extensions, sped up DEX caching and plugin loading, unified startup and browser resource budgets, and eliminated the white startup strip on maximized and scaled displays.

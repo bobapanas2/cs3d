@@ -1237,11 +1237,6 @@ object DevServer {
                 com.lagradost.desktop.torrent.TorrentEngine.install { ok -> android.util.Log.i("DevServer", "torrent engine install: $ok") }
                 ok(ex, "installing")
             }
-            "/support" -> {
-                // dev: the star / donation / news window shown every two days, now
-                onEdt { com.lagradost.desktop.ui.shell.SupportPrompt.show() }
-                ok(ex)
-            }
             "/download" -> {
                 // dev: downloads as the buttons do. On a title page: /download?start=1 (the film, or the &ep=<n>th episode shown, default the first).
                 // /download = what the downloader says of every download; /download?act=Pause|Resume|Stop&id=<id> ; /download?delete=<id>

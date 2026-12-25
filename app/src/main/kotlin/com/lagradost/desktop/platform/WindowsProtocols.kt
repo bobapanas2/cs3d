@@ -44,7 +44,7 @@ object WindowsProtocols {
         if (javaHome != null) {
             val appDir = File(javaHome).parentFile
             if (appDir != null) {
-                val possibleExe = File(appDir, "CloudStream.exe")
+                val possibleExe = File(appDir, "Boba Cloudstream.exe")
                 if (possibleExe.isFile) return possibleExe.absolutePath
             }
         }

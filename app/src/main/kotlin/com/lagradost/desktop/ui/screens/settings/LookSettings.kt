@@ -152,7 +152,7 @@ internal fun GroupBuilder.motionItems() {
 
 internal fun GroupBuilder.posterSizeItem() {
     card("Poster size", "Size of the posters in shelves and grids.", "cards thumbnails") {
-        ComboBox(PosterSize.entries.toList(), Appearance.posterSize, { it.label }, { Appearance.posterSize = it; Appearance.save() }, minWidth = 230.dp)
+        ComboBox(PosterSize.entries.toList(), Appearance.posterSizeChoice, { it.label }, { Appearance.posterSize = it; Appearance.save() }, minWidth = 230.dp)
     }
 }
 

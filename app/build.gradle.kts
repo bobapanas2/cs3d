@@ -378,9 +378,16 @@ abstract class GenerateAndroidR : DefaultTask() {
             return RawStyleEntry(parentName, pairs)
         }
 
+        // Packaged locale resources are trimmed to the default (English) plus Indonesian: the other ~60 locale
+        // folders were most of the 12 MB of Android resources and are parsed/indexed at startup, while the
+        // desktop UI's own translations live in i18n/strings.tsv. A locale that is not packaged falls back to
+        // the default values, exactly like a missing translation.
+        val keptLanguages = setOf("en", "id", "in")
         for (src in sources) {
             for ((rel, bytes) in src.entries) {
                 val dir = rel.substringBefore('/')
+                val language = parseQualifiers(dir)?.language
+                if (language != null && language !in keptLanguages) continue
                 val file = rel.substringAfter('/')
                 val type = dir.substringBefore('-')
                 if (type == "values") {
@@ -1372,7 +1379,7 @@ compose.desktop {
             // so optimizing cold screens doesn't compete with input. Workers launch separately.
             "-XX:TieredStopAtLevel=1",
             "-XX:CICompilerCount=1",
-            "-XX:ReservedCodeCacheSize=128m",
+            "-XX:ReservedCodeCacheSize=64m",
             // Shenandoah: the heap is collected while the app runs, the UI thread is stopped for well under a millisecond. G1 with the tight heap it
             // had (Min/MaxHeapFreeRatio 10/30, a collection every 30 s) ran a marking cycle every few seconds while browsing, each ending in a
             // 5-21 ms stop: a dropped frame on a 144 Hz screen (6.9 ms a frame). Same browsing tour, two runs each (2026-11-11): G1 81-104 stops,
@@ -1380,11 +1387,13 @@ compose.desktop {
             // against 826-841 after a minute idle). It returns unused heap to Windows by itself (after 5 idle minutes).
             "-XX:+UseShenandoahGC",
             "-XX:+UseStringDeduplication",
-            // Cap host max heap and metaspace so Shenandoah's 5% evac reserve stays bounded (<=153 MB) on 16-64 GB PCs
-            // while still leaving room for High Performance mode's 2 GB soft target.
-            "-Xms64m",
-            "-Xmx3g",
-            "-XX:MaxMetaspaceSize=384m",
+            // Cap host max heap and metaspace so Shenandoah's 5% evac reserve stays bounded (<=102 MB) on any PC.
+            // Live data is 60-150 MB; the soft target below (256-320 MB in Light, set at runtime by
+            // HighPerformance) is what actually sizes the heap on a weak PC. Xmx is only the hard ceiling for
+            // a pathological page, and 2 GB is plenty for it while halving the evac reserve a 4 GB PC pays.
+            "-Xms32m",
+            "-Xmx2g",
+            "-XX:MaxMetaspaceSize=256m",
             // without a target the collector lets garbage pile up towards the heap's limit (a quarter of the PC's memory) before it runs: measured
             // 2.7 GB taken from Windows 70 s after a video that failed to load, with under 100 MB really in use. With the target it collects
             // earlier (same case: 605 MB at most); the heap may still grow past it when the app really needs more. 512 MB, not 768 (2026-11-22): the
@@ -1411,20 +1420,22 @@ compose.desktop {
             // native files the app loads straight from the install folder (app/resources): libmpv and the WebView2 loader
             appResourcesRootDir.set(project.layout.projectDirectory.dir("native"))
             targetFormats(TargetFormat.Msi, TargetFormat.Exe, TargetFormat.Deb, TargetFormat.Dmg)
-            packageName = "CloudStream"
+            packageName = "Boba Cloudstream"
             packageVersion = desktopNumericVersion
-            description = "CloudStream for desktop"
-            vendor = "CloudStream Desktop"
+            description = "Boba Cloudstream Windows \u2014 fork publik berbasis CS3D dan CloudStream (GPL-3.0), bukan rilis resmi"
+            vendor = "Boba Cloudstream"
             modules("java.sql", "java.naming", "jdk.unsupported", "jdk.crypto.ec", "java.management", "jdk.management", "java.net.http", "jdk.accessibility", "jdk.httpserver", "jdk.localedata", "jdk.charsets")
             // Windows certificate store (TrustStore reads it); the module exists only in a Windows JDK
             if (System.getProperty("os.name").lowercase().contains("win")) modules("jdk.crypto.mscapi")
             windows {
                 iconFile.set(project.file("src/main/icons/icon.ico"))
-                menuGroup = "CloudStream"
+                menuGroup = "Boba Cloudstream Windows"
                 shortcut = true
                 dirChooser = true
                 perUserInstall = true
-                upgradeUuid = "8f7a1c2e-8d5a-4b1e-9f0e-6f1c9d3a2b7c"
+                // Boba fork: a fresh upgrade UUID so this MSI never upgrades/replaces an original CS3D install (and vice versa);
+                // the two can sit side by side, sharing the %APPDATA%\CloudStream data folder on purpose
+                upgradeUuid = "b1e5f6fa-c330-4a0b-b2cf-9e96ca83fafa"
             }
             linux {
                 iconFile.set(project.file("src/main/icons/icon.png"))
@@ -1560,8 +1571,8 @@ fun trainStartupArchive(root: File) {
             ProcessBuilder(
                 borrowed.absolutePath,
                 "-XX:+UseShenandoahGC",
-                "-Xmx3g",
-                "-XX:MaxMetaspaceSize=384m",
+                "-Xmx2g",
+                "-XX:MaxMetaspaceSize=256m",
                 "-Xshare:dump",
             ).redirectErrorStream(true).start().also { it.inputStream.readBytes() }.waitFor()
         } finally {
@@ -1570,7 +1581,7 @@ fun trainStartupArchive(root: File) {
         File(root, "app/cloudstream.jsa").delete()
         val scratch = File(System.getProperty("java.io.tmpdir"), "cloudstream-cds-training").also { it.deleteRecursively(); it.mkdirs() }
         val port = 8793
-        val pb = ProcessBuilder(File(root, "CloudStream.exe").absolutePath).directory(root).redirectErrorStream(true)
+        val pb = ProcessBuilder(File(root, "Boba Cloudstream.exe").absolutePath).directory(root).redirectErrorStream(true)
         pb.environment()["JAVA_TOOL_OPTIONS"] = "-Dcloudstream.data=${scratch.absolutePath} -Dcloudstream.devport=$port -Dcloudstream.ipcport=52998"
         val proc = pb.start()
         Thread { runCatching { proc.inputStream.readBytes() } }.apply { isDaemon = true }.start()
@@ -1614,14 +1625,14 @@ tasks.matching { it.name == "createDistributable" || it.name == "prepareAppResou
     inputs.dir(layout.projectDirectory.dir("native"))
 }
 
-// Portable build: ./gradlew :app:portableDist -> dist/CloudStream-Portable/CloudStream.exe
+// Portable build: ./gradlew :app:portableDist -> dist/Boba-Cloudstream-Windows-Portable/Boba Cloudstream.exe
 // Nothing to install; because of portable.txt everything the app stores goes to the data folder next to the exe.
 tasks.register<Copy>("portableDist") {
     group = "distribution"
-    description = "Portable app folder (no installer) in dist/CloudStream-Portable"
+    description = "Portable app folder (no installer) in dist/Boba-Cloudstream-Windows-Portable"
     dependsOn("createDistributable")
-    val target = rootProject.layout.projectDirectory.dir("dist/CloudStream-Portable")
-    from(layout.buildDirectory.dir("compose/binaries/main/app/CloudStream"))
+    val target = rootProject.layout.projectDirectory.dir("dist/Boba-Cloudstream-Windows-Portable")
+    from(layout.buildDirectory.dir("compose/binaries/main/app/Boba Cloudstream"))
     from("src/main/splash") { into("app") }
     from(rootProject.layout.projectDirectory.file("LICENSE"))
     into(target)
@@ -1631,31 +1642,31 @@ tasks.register<Copy>("portableDist") {
     }
     doLast {
         target.file("portable.txt").asFile.writeText(
-            "CloudStream portable mode.\r\n" +
-                "While this file (or a data folder) is next to CloudStream.exe, settings, extensions and caches are kept in the data folder here.\r\n" +
+            "Boba Cloudstream Windows portable mode.\r\n" +
+                "While this file (or a data folder) is next to Boba Cloudstream.exe, settings, extensions and caches are kept in the data folder here.\r\n" +
                 "Move or copy this whole folder to take everything with you; delete it to remove everything.\r\n",
         )
         // for a window that flickers or is blank: starts the app drawing with the processor (and keeps that choice, see Graphics.choiceFromArgs)
-        target.file("CloudStream (safe graphics).cmd").asFile.writeText("@echo off\r\nstart \"\" \"%~dp0CloudStream.exe\" --safe-graphics\r\n")
+        target.file("Boba Cloudstream (safe graphics).cmd").asFile.writeText("@echo off\r\nstart \"\" \"%~dp0Boba Cloudstream.exe\" --safe-graphics\r\n")
         compressRuntime(target.asFile)
         trainStartupArchive(target.asFile)
     }
 }
 
-// Portable zip of a release: ./gradlew :app:portableZip -> dist/release/CloudStream-<version>-windows-x64-portable.zip
+// Portable zip of a release: ./gradlew :app:portableZip -> dist/release/Boba-Cloudstream-Windows-<version>-windows-x64-portable.zip
 // The folder of portableDist without a data folder. The in-app updater of a portable copy downloads this file (`*portable*.zip`) and unpacks
 // it over `app` and `runtime`; a release should carry it next to the MSI and the setup program (tools/installer/cloudstream.iss).
 tasks.register<Zip>("portableZip") {
     group = "distribution"
     description = "Portable zip of a release in dist/release (no data folder)"
     dependsOn("portableDist")
-    from(rootProject.layout.projectDirectory.dir("dist/CloudStream-Portable")) { exclude("data", "data/**") }
-    archiveFileName.set("CloudStream-$desktopVersion-windows-x64-portable.zip")
+    from(rootProject.layout.projectDirectory.dir("dist/Boba-Cloudstream-Windows-Portable")) { exclude("data", "data/**") }
+    archiveFileName.set("Boba-Cloudstream-Windows-$desktopVersion-windows-x64-portable.zip")
     destinationDirectory.set(rootProject.layout.projectDirectory.dir("dist/release"))
 }
 
-// Experimental Linux build (run on Linux): ./gradlew :app:linuxTar -> dist/release/CloudStream-<version>-linux-x64.tar.gz
-// The app folder of createDistributable (bin/CloudStream starts it) with the start-up picture; video needs the system's libmpv (package libmpv2).
+// Experimental Linux build (run on Linux): ./gradlew :app:linuxTar -> dist/release/Boba-Cloudstream-Linux-<version>-linux-x64.tar.gz
+// The app folder of createDistributable (bin/Boba Cloudstream starts it) with the start-up picture; video needs the system's libmpv (package libmpv2).
 tasks.register<Tar>("linuxTar") {
     group = "distribution"
     description = "Experimental Linux app folder as a tar.gz in dist/release"
@@ -1664,30 +1675,30 @@ tasks.register<Tar>("linuxTar") {
     compression = Compression.GZIP
     // Gradle 9 makes archives reproducible with every file 644: the launcher, the Java runtime and its helpers must stay executable
     useFileSystemPermissions()
-    into("CloudStream") {
-        from(layout.buildDirectory.dir("compose/binaries/main/app/CloudStream"))
+    into("Boba Cloudstream Linux") {
+        from(layout.buildDirectory.dir("compose/binaries/main/app/Boba Cloudstream"))
         from("src/main/splash") { into("lib/app") }
         from(rootProject.layout.projectDirectory.file("LICENSE"))
         from(rootProject.layout.projectDirectory.file("tools/linux/README-LINUX.txt"))
         from(rootProject.layout.projectDirectory.file("tools/linux/install-desktop-entry.sh")) { filePermissions { unix("755") } }
     }
-    archiveFileName.set("CloudStream-$desktopVersion-linux-x64.tar.gz")
+    archiveFileName.set("Boba-Cloudstream-Linux-$desktopVersion-linux-x64.tar.gz")
     destinationDirectory.set(rootProject.layout.projectDirectory.dir("dist/release"))
 }
 
-// Staged installer app image: ./gradlew :app:installerImage -> app/build/installer/CloudStream
+// Staged installer app image: ./gradlew :app:installerImage -> app/build/installer/Boba Cloudstream Windows
 // The compressed, CDS-trained app image (without portable.txt) shared by both Inno Setup (-setup.exe) and installerMsi (.msi).
 tasks.register("installerImage") {
     group = "distribution"
-    description = "Staged Windows installer app image in app/build/installer/CloudStream"
+    description = "Staged Windows installer app image in app/build/installer/Boba Cloudstream Windows"
     dependsOn("createDistributable")
-    val image = layout.buildDirectory.dir("compose/binaries/main/app/CloudStream")
+    val image = layout.buildDirectory.dir("compose/binaries/main/app/Boba Cloudstream")
     val staging = layout.buildDirectory.dir("installer")
     val splash = layout.projectDirectory.dir("src/main/splash")
     val license = rootProject.layout.projectDirectory.file("LICENSE")
     doLast {
         val stage = staging.get().asFile.also { it.deleteRecursively(); it.mkdirs() }
-        val root = File(stage, "CloudStream")
+        val root = File(stage, "Boba Cloudstream Windows")
         image.get().asFile.copyRecursively(root, overwrite = true)
         splash.asFile.copyRecursively(File(root, "app"), overwrite = true)
         license.asFile.copyTo(File(root, "LICENSE"), overwrite = true)
@@ -1697,8 +1708,8 @@ tasks.register("installerImage") {
     }
 }
 
-// Installer: ./gradlew :app:installerMsi -> dist/release/CloudStream-<version>-windows-x64.msi
-// One MSI for the current user (no administrator rights; start menu entry, desktop shortcut, folder of choice, default %LOCALAPPDATA%\CloudStream).
+// Installer: ./gradlew :app:installerMsi -> dist/release/Boba-Cloudstream-Windows-<version>-windows-x64.msi
+// One MSI for the current user (no administrator rights; start menu entry, desktop shortcut, folder of choice, default %LOCALAPPDATA%\Boba Cloudstream Windows).
 // A newer MSI of the same product (same upgrade UUID) replaces the installed version, which is how the app's update checker installs a release.
 // The data of an installed copy lives in %APPDATA%\CloudStream (a portable copy keeps it next to the exe). jpackage needs the WiX Toolset 3.x
 // (candle.exe, light.exe) on PATH; the windows runners of GitHub Actions have it.
@@ -1714,19 +1725,19 @@ tasks.register("installerMsi") {
     val numericVersion = desktopNumericVersion
     doLast {
         val stage = staging.get().asFile
-        val root = File(stage, "CloudStream")
+        val root = File(stage, "Boba Cloudstream Windows")
         val jpackage = File(System.getProperty("java.home"), "bin/jpackage.exe")
         val command = listOf(
             jpackage.absolutePath, "--type", "msi", "--app-image", root.absolutePath, "--dest", stage.absolutePath,
-            "--name", "CloudStream", "--app-version", numericVersion, "--vendor", "CloudStream Desktop", "--description", "CloudStream for desktop",
+            "--name", "Boba Cloudstream Windows", "--app-version", numericVersion, "--vendor", "Boba Cloudstream", "--description", "Boba Cloudstream Windows \u2014 fork publik berbasis CS3D dan CloudStream (GPL-3.0), bukan rilis resmi",
             "--license-file", license.asFile.absolutePath,
-            "--icon", icon.asFile.absolutePath, "--win-per-user-install", "--win-menu", "--win-menu-group", "CloudStream",
-            "--win-shortcut", "--win-dir-chooser", "--win-upgrade-uuid", "8f7a1c2e-8d5a-4b1e-9f0e-6f1c9d3a2b7c",
+            "--icon", icon.asFile.absolutePath, "--win-per-user-install", "--win-menu", "--win-menu-group", "Boba Cloudstream Windows",
+            "--win-shortcut", "--win-dir-chooser", "--win-upgrade-uuid", "b1e5f6fa-c330-4a0b-b2cf-9e96ca83fafa",
         )
         val proc = ProcessBuilder(command).directory(stage).redirectErrorStream(true).start()
         val log = proc.inputStream.bufferedReader().readText()
         if (proc.waitFor() != 0) throw GradleException("jpackage failed (is the WiX Toolset 3.x on PATH?):\n$log")
-        val built = File(stage, "CloudStream-$numericVersion.msi")
+        val built = File(stage, "Boba Cloudstream Windows-$numericVersion.msi")
         // jpackage's installer deletes the whole install folder when an older version is removed, data folder included (it wiped 826 MB of a user's
         // data on an upgrade): tools/patch-msi.ps1 makes the upgrade keep the data and stops the product from wiping its folder
         val patcher = ProcessBuilder(
@@ -1737,7 +1748,7 @@ tasks.register("installerMsi") {
         if (patcher.waitFor() != 0) throw GradleException("patching the MSI failed:\n$patchLog")
         println(patchLog.trim())
         val out = dest.asFile.also { it.mkdirs() }
-        val msi = File(out, "CloudStream-$version-windows-x64.msi")
+        val msi = File(out, "Boba-Cloudstream-Windows-$version-windows-x64.msi")
         built.copyTo(msi, overwrite = true)
         println("installerMsi: ${msi.absolutePath} (${msi.length() / 1_048_576} MB)")
     }
@@ -1769,10 +1780,10 @@ tasks.register<JavaExec>("runDev") {
     mainClass.set("com.lagradost.desktop.MainKt")
     classpath = sourceSets.main.get().runtimeClasspath
     jvmArgs(
-        "-Xms64m",
-        "-Xmx3g",
+        "-Xms32m",
+        "-Xmx2g",
         "-XX:SoftMaxHeapSize=512m",
-        "-XX:MaxMetaspaceSize=384m",
+        "-XX:MaxMetaspaceSize=256m",
         "-XX:+UnlockExperimentalVMOptions",
         "-XX:ShenandoahUncommitDelay=10000",
         "-XX:ShenandoahGuaranteedGCInterval=45000",

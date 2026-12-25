@@ -458,7 +458,7 @@ object ExternalPlayers {
             encoded
         }
         return try {
-            val name = title?.replace('\n', ' ')?.replace('\r', ' ')?.takeIf { it.isNotBlank() } ?: "CloudStream"
+            val name = title?.replace('\n', ' ')?.replace('\r', ' ')?.takeIf { it.isNotBlank() } ?: com.lagradost.desktop.AppInfo.productName
             val playlist = File.createTempFile("energy-", ".m3u").apply { deleteOnExit(); writeText("#EXTM3U\r\n#EXTINF:-1,$name\r\n$address\r\n", Charsets.UTF_8) }
             Log.i(TAG, "Energy: ${address.take(300)}")
             energyActivator(energyAumid(energyFamily() ?: ENERGY_FAMILY), playlist.absolutePath)

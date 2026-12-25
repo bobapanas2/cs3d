@@ -36,11 +36,11 @@ import java.nio.ByteBuffer
 object ImageLoader {
     private const val TAG = "CoilImgLoader"
 
-    internal const val LIGHT_MEMORY_CACHE_BYTES = 64L * 1024 * 1024
+    internal const val LIGHT_MEMORY_CACHE_BYTES = 32L * 1024 * 1024
     internal const val NORMAL_MEMORY_CACHE_BYTES = 160L * 1024 * 1024
     internal const val HIGH_PERFORMANCE_MEMORY_CACHE_BYTES = 512L * 1024 * 1024
 
-    internal const val LIGHT_DISK_CACHE_BYTES = 150L * 1024 * 1024
+    internal const val LIGHT_DISK_CACHE_BYTES = 100L * 1024 * 1024
     internal const val NORMAL_DISK_CACHE_BYTES = 400L * 1024 * 1024
     internal const val HIGH_PERFORMANCE_DISK_CACHE_BYTES = 1536L * 1024 * 1024
 

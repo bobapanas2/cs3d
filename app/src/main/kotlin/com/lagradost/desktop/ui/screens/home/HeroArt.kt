@@ -35,7 +35,8 @@ internal fun rememberHeroArt(
 ): HeroArtState {
     val current = items[index.coerceIn(items.indices)]
     val next = if (active) items.getOrNull((index + 1) % items.size)?.takeIf { it.url != current.url } else null
-    val enabled = Tmdb.enabled
+    // Light mode: the banner uses the extension's own artwork only — no TMDB lookup, no backdrop prefetch
+    val enabled = Tmdb.enabled && !com.lagradost.desktop.ui.fluent.Appearance.light
     val art = remember(items.first().apiName, items.first().url, enabled) { mutableStateMapOf<String, TmdbInfo?>() }
     if (enabled) {
         for (item in listOfNotNull(current, next)) {
@@ -53,7 +54,7 @@ internal fun rememberHeroArt(
             }
         }
     }
-    if (next != null) {
+    if (next != null && !com.lagradost.desktop.ui.fluent.Appearance.light) {
         val own = next.backgroundPosterUrl
         val url = own ?: art[next.url]?.backdrop
         val request = rememberImageRequest(url, next.posterHeaders.takeIf { own != null }, inexact = own != null)

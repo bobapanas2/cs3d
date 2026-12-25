@@ -379,6 +379,12 @@ object AppContextUtils {
         val hasUniversal = activeLangs.contains(AllLanguagesName)
         hashSet.addAll(apis.filter { (hasUniversal || activeLangs.contains(it.lang)) && com.lagradost.desktop.core.Kids.allows(it) }
             .map { it.name })
+        // desktop lazy startup: installed extensions that have not loaded yet still count as searchable
+        hashSet.addAll(
+            com.lagradost.desktop.net.PluginLoadState.cachedProviders()
+                .filter { hasUniversal || activeLangs.contains(it.lang) }
+                .map { it.name }
+        )
         return hashSet
     }
 

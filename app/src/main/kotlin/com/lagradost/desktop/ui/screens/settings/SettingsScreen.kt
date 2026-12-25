@@ -501,7 +501,7 @@ private fun AccountHeader() {
     ) {
         Box(Modifier.size(40.dp)) { account?.let { com.lagradost.desktop.ui.shell.ProfileAvatar(it, 40.dp) } }
         Column {
-            FText(account?.name ?: "CloudStream", style = Fluent.type.bodyStrong, maxLines = 1)
+            FText(account?.name ?: com.lagradost.desktop.AppInfo.SHORT_NAME, style = Fluent.type.bodyStrong, maxLines = 1)
             FText("Settings", style = Fluent.type.caption, color = c.textSecondary)
         }
     }

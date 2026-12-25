@@ -1,6 +1,7 @@
 ; Inno Setup script: a per-user installer that does not use Windows Installer to install (msiexec is only used to REMOVE an earlier MSI copy).
 ; Build: ISCC.exe /DAppVersion=1.5.0 /DPayload="<dir of the app image>" /DOutDir="<out dir>" tools\installer\cloudstream.iss
-; The payload is the staged app image (app\build\installer\CloudStream after ./gradlew :app:installerImage or :app:installerMsi).
+; Boba Cloudstream Windows: a public fork of CS3D (lelouchcodes11/cs3d), built on CloudStream, GPL-3.0, not an official release.
+; The payload is the staged app image (app\build\installer\Boba Cloudstream Windows after ./gradlew :app:installerImage or :app:installerMsi).
 ; Data stays in %APPDATA%\CloudStream: it is never part of the payload and never removed by the uninstaller.
 ;
 ; UPDATING AN MSI COPY. Many people installed from the MSI. This setup finds that copy (Windows Installer's own answer for the upgrade code
@@ -24,26 +25,28 @@
   #endif
 #endif
 #ifndef Payload
-  #define Payload "..\..\app\build\installer\CloudStream"
+  #define Payload "..\..\app\build\installer\Boba Cloudstream Windows"
 #endif
 #ifndef OutDir
   #define OutDir "..\..\dist\release"
 #endif
 #ifndef AppIdValue
-  #define AppIdValue "{{F3625499-8B66-4BA5-BBDE-814971321691}"
+  ; Boba fork: a fresh AppId so this setup never upgrades/replaces an original CS3D install (side by side is fine;
+  ; both share the %APPDATA%\CloudStream data folder on purpose, so settings/extensions carry over)
+  #define AppIdValue "{{FF8B9F04-AFDD-4A58-AF83-0E84AFAF913B}"
 #endif
 #ifndef AppNameValue
-  #define AppNameValue "CloudStream for Windows"
+  #define AppNameValue "Boba Cloudstream Windows"
 #endif
 ; the UpgradeCode jpackage was given in app/build.gradle.kts (--win-upgrade-uuid): the same in every MSI of the project
 #ifndef MsiUpgradeCode
-  #define MsiUpgradeCode "{8F7A1C2E-8D5A-4B1E-9F0E-6F1C9D3A2B7C}"
+  #define MsiUpgradeCode "{B1E5F6FA-C330-4A0B-B2CF-9E96CA83FAFA}"
 #endif
 #ifndef AppExe
-  #define AppExe "CloudStream.exe"
+  #define AppExe "Boba Cloudstream.exe"
 #endif
 #ifndef ShortcutName
-  #define ShortcutName "CloudStream"
+  #define ShortcutName "Boba Cloudstream Windows"
 #endif
 #ifndef LegacyDataTarget
   #define LegacyDataTarget "{userappdata}\CloudStream"
@@ -54,21 +57,21 @@ AppId={#AppIdValue}
 AppName={#AppNameValue}
 AppVersion={#AppVersion}
 AppVerName={#AppNameValue} {#AppVersion}
-AppPublisher=CloudStream for Windows
-AppPublisherURL=https://github.com/lelouchcodes11/cs3d
-AppSupportURL=https://discord.gg/9XJQx8eYSG
-AppUpdatesURL=https://github.com/lelouchcodes11/cs3d/releases
+AppPublisher=Boba Cloudstream (fork of CS3D)
+AppPublisherURL=https://github.com/bobapanas2/cs3d
+AppSupportURL=https://github.com/bobapanas2/cs3d/issues
+AppUpdatesURL=https://github.com/bobapanas2/cs3d/releases
 VersionInfoVersion={#AppNumericVersion}.0
-; the folder of an MSI copy when there is one (see [Code]), else %LOCALAPPDATA%\Programs\CloudStream; a copy of this setup program is reused by
+; the folder of an MSI copy when there is one (see [Code]), else %LOCALAPPDATA%\Programs\Boba Cloudstream Windows; a copy of this setup program is reused by
 ; Inno itself (UsePreviousAppDir)
 DefaultDirName={code:DefaultAppDir}
-DefaultGroupName=CloudStream
+DefaultGroupName=Boba Cloudstream Windows
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#OutDir}
-OutputBaseFilename=CloudStream-{#AppVersion}-windows-x64-setup
+OutputBaseFilename=Boba-Cloudstream-Windows-{#AppVersion}-windows-x64-setup
 LicenseFile=..\..\LICENSE
 SetupIconFile=..\..\app\src\main\icons\icon.ico
 UninstallDisplayIcon={app}\{#AppExe}
@@ -100,7 +103,7 @@ Name: "{autoprograms}\{#ShortcutName} (safe graphics)"; Filename: "{app}\{#AppEx
 Name: "{autodesktop}\{#ShortcutName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#AppExe}"; Description: "Start CloudStream"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#AppExe}"; Description: "Start Boba Cloudstream Windows"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
 ; only the program: the settings live in %APPDATA%\CloudStream and are not touched
@@ -137,7 +140,7 @@ begin
     begin
       Code := Related.Item(I);
       Where := RemoveBackslash(Installer.ProductInfo(Code, 'InstallLocation'));
-      if Where = '' then Where := ExpandConstant('{localappdata}\CloudStream');
+      if Where = '' then Where := ExpandConstant('{localappdata}\Boba Cloudstream Windows');
       Ver := Installer.ProductInfo(Code, 'VersionString');
       SetArrayLength(Codes, GetArrayLength(Codes) + 1);
       Codes[GetArrayLength(Codes) - 1] := Code;
@@ -177,7 +180,7 @@ end;
 function DefaultAppDir(Param: String): String;
 begin
   if MsiDir <> '' then Result := MsiDir
-  else Result := ExpandConstant('{autopf}\CloudStream');
+  else Result := ExpandConstant('{autopf}\Boba Cloudstream Windows');
 end;
 
 function InitializeSetup: Boolean;
@@ -235,8 +238,8 @@ begin
   if Result then Exit;
   { the person is asked: the app is theirs and may be in the middle of something }
   if not WizardSilent then
-    if MsgBox('CloudStream is running. Setup closes it now to go on with the update (your settings are saved first).' + #13#10 + #13#10 +
-              'Close CloudStream and continue?', mbConfirmation, MB_YESNO) <> IDYES then
+    if MsgBox('Boba Cloudstream Windows is running. Setup closes it now to go on with the update (your settings are saved first).' + #13#10 + #13#10 +
+              'Close Boba Cloudstream Windows and continue?', mbConfirmation, MB_YESNO) <> IDYES then
       Exit;
   AppProcesses(Exe, 1);
   for I := 1 to 40 do
@@ -308,13 +311,13 @@ var
 begin
   Result := '';
   if GetArrayLength(MsiCodes) = 0 then Exit;
-  Failed := 'CloudStream ' + MsiVersion + ' (installed from the MSI) could not be replaced.' + #13#10 + #13#10 +
-            'Your settings are untouched. Close CloudStream, remove "CloudStream" under Settings > Apps > Installed apps, ' +
+  Failed := 'Boba Cloudstream Windows ' + MsiVersion + ' (installed from the MSI) could not be replaced.' + #13#10 + #13#10 +
+            'Your settings are untouched. Close Boba Cloudstream Windows, remove "Boba Cloudstream Windows" under Settings > Apps > Installed apps, ' +
             'then run this setup again.';
 
   if (MsiVersion <> '') and (CompareVersions(MsiVersion, '{#AppNumericVersion}') > 0) then
   begin
-    Result := 'A newer version of CloudStream (' + MsiVersion + ') is installed from the MSI. This setup is version {#AppVersion}. ' +
+    Result := 'A newer version of Boba Cloudstream Windows (' + MsiVersion + ') is installed from the MSI. This setup is version {#AppVersion}. ' +
               'Use the setup program of that version or newer.';
     Exit;
   end;
@@ -346,7 +349,7 @@ var
 begin
   S := '';
   if GetArrayLength(MsiCodes) > 0 then
-    S := 'CloudStream ' + MsiVersion + ' (installed from the MSI) was found in:' + NewLine + Space + MsiDir + NewLine +
+    S := 'Boba Cloudstream Windows ' + MsiVersion + ' (installed from the MSI) was found in:' + NewLine + Space + MsiDir + NewLine +
          'Setup replaces it with this version in the same folder. Your settings, accounts and extensions are kept.' + NewLine + NewLine;
   S := S + MemoDirInfo;
   if MemoTasksInfo <> '' then S := S + NewLine + NewLine + MemoTasksInfo;

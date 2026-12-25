@@ -11,7 +11,12 @@ import com.lagradost.cloudstream3.CloudStreamApp.Companion.getKey
 import com.lagradost.cloudstream3.CloudStreamApp.Companion.setKey
 import com.lagradost.cloudstream3.CommonActivity.activity
 import com.lagradost.cloudstream3.HomePageList
+import com.lagradost.cloudstream3.AnimeSearchResponse
 import com.lagradost.cloudstream3.LoadResponse
+import com.lagradost.cloudstream3.MovieLoadResponse
+import com.lagradost.cloudstream3.MovieSearchResponse
+import com.lagradost.cloudstream3.TvSeriesSearchResponse
+import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.MainAPI
 import com.lagradost.cloudstream3.MainActivity
 import com.lagradost.cloudstream3.SearchResponse
@@ -62,8 +67,10 @@ import java.util.concurrent.CopyOnWriteArrayList
 
 class HomeViewModel : ViewModel() {
     companion object {
-        /** desktop: how many titles the banner of Home rotates through (the Android app has three) */
-        const val BANNER_TITLES = 8
+        /** desktop: how many titles the banner of Home rotates through. Three (like the Android app): eight meant
+         * eight extra detail requests to the extension's site, plus TMDB lookups and full-size backdrop
+         * prefetches, on every Home open and every source switch. */
+        const val BANNER_TITLES = 3
 
         suspend fun getResumeWatching(): List<DataStoreHelper.ResumeWatchingResult>? =
             withContext(Dispatchers.IO) {
@@ -326,6 +333,7 @@ class HomeViewModel : ViewModel() {
 
     @Synchronized
     fun loadMoreHomeScrollResponses() {
+        if (Appearance.light) return
         val source = repo ?: return
         if (addJob?.isActive == true || !remainingSlides.hasNext()) return
         val next = remainingSlides.next()
@@ -348,6 +356,29 @@ class HomeViewModel : ViewModel() {
         onGoingLoad = ioSafe { loadBanner(source, candidates) }
     }
 
+    /**
+     * Light mode banner slide built from the row data already on screen: no detail request to the extension's
+     * site and no TMDB hero lookup. Opening the title still loads its full page as usual.
+     */
+    @Suppress("DEPRECATION_ERROR")
+    private fun bannerSlide(card: SearchResponse): LoadResponse = MovieLoadResponse(
+        name = card.name,
+        url = card.url,
+        apiName = card.apiName,
+        type = card.type ?: TvType.Movie,
+        dataUrl = card.url,
+        posterUrl = card.posterUrl,
+        year = when (card) {
+            is MovieSearchResponse -> card.year
+            is TvSeriesSearchResponse -> card.year
+            is AnimeSearchResponse -> card.year
+            else -> null
+        },
+        score = card.score,
+        posterHeaders = card.posterHeaders,
+        backgroundPosterUrl = card.posterUrl,
+    )
+
     private suspend fun loadBanner(
         source: APIRepository,
         candidates: List<SearchResponse>,
@@ -356,6 +387,21 @@ class HomeViewModel : ViewModel() {
     ) {
         val started = System.nanoTime()
         val pick = candidates.take(budget)
+        if (Appearance.light) {
+            val ready = pick.map { bannerSlide(it) }
+            synchronized(this) {
+                if (repo !== source) return
+                remainingSlides = emptyList<SearchResponse>().iterator()
+                slides = ready
+                _preview.postValue(
+                    if (ready.isEmpty()) Resource.Failure(false, "No homepage responses")
+                    else Resource.Success(false to ready)
+                )
+                _pendingHero.postValue(null)
+                android.util.Log.i("HomeVM", "banner (light, no detail requests): ${ready.size} slides")
+            }
+            return
+        }
         val shown = synchronized(this) {
             if (repo !== source) return
             if (firstRequest != null) slides.firstOrNull() else null
@@ -397,7 +443,7 @@ class HomeViewModel : ViewModel() {
                 _pendingHero.postValue(poster)
                 // Use one of the eight existing slots while other shelves finish.
                 // Sequential extensions must finish their row requests first.
-                if (!api.sequentialMainPage && source.mainPage.size > 1) {
+                if (!Appearance.light && !api.sequentialMainPage && source.mainPage.size > 1) {
                     firstRequest = async(Dispatchers.IO) {
                         val title = (source.load(poster.url) as? Resource.Success)?.value
                         ensureActive()
@@ -610,7 +656,7 @@ class HomeViewModel : ViewModel() {
             } else {
                 // A missing provider may still be loading. If the user explicitly picked it while extensions are still loading,
                 // save the choice and prioritize loading its plugin immediately.
-                val finished = PluginManager.loadedOnlinePlugins || PluginManager.isSafeMode()
+                val finished = (PluginManager.loadedOnlinePlugins && !PluginManager.deferredStartupLoad) || PluginManager.isSafeMode()
                 if (fromUI && !finished && name != noneApi.name && name != randomApi.name) {
                     DataStoreHelper.currentHomePage = name
                     context?.let { ctx -> ioSafe { PluginManager.prioritizePluginByName(ctx, name) } }

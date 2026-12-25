@@ -157,7 +157,7 @@ object ShellState {
     var dockHidden by mutableStateOf(false)
 
     /** The window title (the player shows what is playing) */
-    var windowTitle by mutableStateOf(if (com.lagradost.desktop.platform.MultiInstance.number > 1) "CloudStream (${com.lagradost.desktop.platform.MultiInstance.number})" else "CloudStream")
+    var windowTitle by mutableStateOf(if (com.lagradost.desktop.platform.MultiInstance.number > 1) "${com.lagradost.desktop.AppInfo.productName} (${com.lagradost.desktop.platform.MultiInstance.number})" else com.lagradost.desktop.AppInfo.productName)
     var searchText by mutableStateOf("")
 
     /** Artwork whose colours tint the window behind the pages (Appearance > Backdrop > Ambient) */
@@ -268,7 +268,6 @@ fun AppShell() {
     ) {
     Box(Modifier.fillMaxSize().background(c.bg)) {
         ScreenWarmup()
-        SupportPrompt.Effect()
         if (isFullWindow) {
             // the player and the setup wizard own the whole window; the player keeps the usual left-to-right order of a video player (time line, buttons)
             if (isPlayerRoute) androidx.compose.runtime.CompositionLocalProvider(
@@ -1077,10 +1076,10 @@ internal val brandLogo get() = com.lagradost.desktop.ui.components.brandLogo()
 private fun BrandMark(expanded: Boolean) {
     val c = Fluent.colors
     Row(Modifier.fillMaxWidth().height(52.dp).padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        brandLogo?.let { androidx.compose.foundation.Image(it, "CloudStream", Modifier.size(32.dp)) }
+        brandLogo?.let { androidx.compose.foundation.Image(it, com.lagradost.desktop.AppInfo.SHORT_NAME, Modifier.size(32.dp)) }
         if (expanded) {
             Box(Modifier.width(12.dp))
-            FText("CloudStream", style = Fluent.type.bodyLarge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold), color = c.text, maxLines = 1, softWrap = false)
+            FText(com.lagradost.desktop.AppInfo.SHORT_NAME, style = Fluent.type.bodyLarge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold), color = c.text, maxLines = 1, softWrap = false)
         }
     }
 }

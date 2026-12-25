@@ -259,6 +259,17 @@ class SearchViewModel : ViewModel() {
                 return@launchSafe
             }
 
+            // Lazy startup loaded only the Home extension; a search across extensions needs them all, so the
+            // first search loads the deferred ones (later searches find them ready). A search limited to one
+            // extension loads just that one.
+            val ctx = com.lagradost.cloudstream3.CloudStreamApp.context
+            if (ctx != null && com.lagradost.cloudstream3.plugins.PluginManager.deferredStartupLoad) {
+                if (providersActive.size == 1) {
+                    com.lagradost.cloudstream3.plugins.PluginManager.loadSinglePlugin(ctx, providersActive.first())
+                } else {
+                    com.lagradost.cloudstream3.plugins.PluginManager.ensureAllPluginsLoaded(ctx)
+                }
+            }
             refreshRepos()
             val homeApi = com.lagradost.cloudstream3.utils.DataStoreHelper.currentHomePage
             val chosen = repos.filter { a ->

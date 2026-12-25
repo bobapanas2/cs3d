@@ -116,7 +116,7 @@ internal fun FloatingTopBar() {
                 Box(Modifier.width(6.dp))
             }
             // a window with its title bar above the app already shows the logo there: not twice
-            if (!com.lagradost.desktop.platform.WinChrome.windowedBar) brandLogo?.let { androidx.compose.foundation.Image(it, "CloudStream", Modifier.size(26.dp)) }
+            if (!com.lagradost.desktop.platform.WinChrome.windowedBar) brandLogo?.let { androidx.compose.foundation.Image(it, com.lagradost.desktop.AppInfo.SHORT_NAME, Modifier.size(26.dp)) }
             Box(Modifier.weight(1f))
             if (onHome) {
                 if (showSearch) ExtensionSearch(selectedHomeProvider(), actions - 46.dp)

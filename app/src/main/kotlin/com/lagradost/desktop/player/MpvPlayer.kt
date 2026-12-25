@@ -195,10 +195,10 @@ open class MpvPlayer internal constructor(
             light: Boolean = com.lagradost.desktop.ui.fluent.Appearance.light,
         ): DemuxerCacheOptions = if (light) {
             DemuxerCacheOptions(
-                cacheSecs = "30",
-                readaheadSecs = "30",
-                maxBytes = "48MiB",
-                maxBackBytes = "12MiB",
+                cacheSecs = "20",
+                readaheadSecs = "20",
+                maxBytes = "32MiB",
+                maxBackBytes = "8MiB",
             )
         } else {
             DemuxerCacheOptions(

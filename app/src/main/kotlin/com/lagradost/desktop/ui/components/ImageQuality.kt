@@ -261,8 +261,12 @@ internal object ImageQuality {
         if (need <= 0) return null
         if ("image.tmdb.org/t/p/" in url) tmdb.find(url)?.let { m ->
             val current = m.groupValues[2]
-            if (current == "original") return null
+            if (current == "original") {
+                // light mode caps TMDB pictures at w500 even when the extension handed out the original
+                return if (light) url.replaceRange(m.groups[2]!!.range, "w500") else null
+            }
             val have = current.drop(1).toIntOrNull() ?: return null
+            if (light && have > 500) return url.replaceRange(m.groups[2]!!.range, "w500")
             if (have * 10 >= need * 9) return null
             if (light) {
                 val pick = tmdbLightSizes.firstOrNull { it > have && it * 100 >= need * 95 } ?: tmdbLightSizes.last()

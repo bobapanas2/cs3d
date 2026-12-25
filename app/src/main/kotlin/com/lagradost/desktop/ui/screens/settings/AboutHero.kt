@@ -24,7 +24,6 @@ import com.lagradost.desktop.DesktopPlatform
 import com.lagradost.desktop.ui.fluent.cardSurface
 import com.lagradost.desktop.ui.fluent.Badge
 import com.lagradost.desktop.ui.fluent.Button
-import com.lagradost.desktop.ui.fluent.ButtonKind
 import com.lagradost.desktop.ui.fluent.FText
 import com.lagradost.desktop.ui.fluent.Fluent
 import com.lagradost.desktop.ui.fluent.FluentShapes
@@ -47,7 +46,7 @@ internal fun AboutHero() {
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-            brandLogo?.let { Image(it, "CloudStream", Modifier.size(68.dp)) }
+            brandLogo?.let { Image(it, AppInfo.SHORT_NAME, Modifier.size(68.dp)) }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 FText(AppInfo.productName, style = Fluent.type.title.copy(fontSize = 26.sp, lineHeight = 32.sp), maxLines = 2)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -55,14 +54,13 @@ internal fun AboutHero() {
                     if (AppInfo.isPreRelease) Badge(Tr.t("pre-release"))
                     FText(Tr.f("{0} engine", "CloudStream ${BuildConfig.VERSION_NAME}"), style = Fluent.type.caption, color = c.textSecondary, maxLines = 1)
                 }
+                FText(AppInfo.CREDIT_LINE, style = Fluent.type.caption, color = c.textSecondary)
+                FText("GPL-3.0 \u00b7 mpv \u00b7 FFmpeg \u00b7 TorrServer", style = Fluent.type.caption, color = c.textSecondary, maxLines = 1)
             }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button("GitHub", { DesktopPlatform.openExternalBrowser(AppInfo.REPO_URL) }, icon = Icons.Link, height = 36.dp)
-            Button("Discord", { DesktopPlatform.openExternalBrowser(AppInfo.DISCORD_URL) }, icon = Icons.Link, height = 36.dp)
-            Button("Telegram", { DesktopPlatform.openExternalBrowser(AppInfo.TELEGRAM_URL) }, icon = Icons.Link, height = 36.dp)
-            Button("Support (India)", { DesktopPlatform.openExternalBrowser(AppInfo.DONATE_URL) }, kind = ButtonKind.Accent, icon = Icons.Favorite, height = 36.dp)
-            Button("Support (international)", { DesktopPlatform.openExternalBrowser(AppInfo.DONATE_INTL_URL) }, icon = Icons.Favorite, height = 36.dp)
+            Button("GitHub (fork Boba)", { DesktopPlatform.openExternalBrowser(AppInfo.REPO_URL) }, icon = Icons.Link, height = 36.dp)
+            Button("CS3D (upstream)", { DesktopPlatform.openExternalBrowser(AppInfo.UPSTREAM_REPO_URL) }, icon = Icons.Link, height = 36.dp)
         }
     }
 }

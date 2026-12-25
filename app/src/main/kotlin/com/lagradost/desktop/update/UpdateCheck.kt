@@ -75,7 +75,7 @@ object UpdateCheck {
     private const val KEY_CHANNEL = "desktop_update_channel"
     private const val KEY_CHECKED = "desktop_update_checked_at"
     private const val KEY_LAST_VERSION = "desktop_update_last_version"
-    private const val CHECK_EVERY_MS = 6L * 60 * 60 * 1000
+    private const val CHECK_EVERY_MS = 24L * 60 * 60 * 1000
     private val CHECK_RETRY_DELAYS_MS = listOf(1_500L)
     private val DOWNLOAD_RETRY_DELAYS_MS = listOf(1_500L, 3_000L, 5_000L)
 
@@ -183,7 +183,7 @@ object UpdateCheck {
 
     enum class InstallKind { Setup, Msi, Portable, Other }
 
-    /** The folder of the launcher (`CloudStream.exe`), null when the app does not run from a packaged copy */
+    /** The folder of the launcher (`Boba Cloudstream.exe`), null when the app does not run from a packaged copy */
     private val launcherDir: File? by lazy {
         System.getProperty("jpackage.app-path")?.let { File(it).absoluteFile.takeIf { f -> f.isFile }?.parentFile }
     }
@@ -202,7 +202,7 @@ object UpdateCheck {
         }
     }
 
-    /** Whether [dir] is where the MSI put the program: its default folder, or the folder a registered CloudStream product points into */
+    /** Whether [dir] is where the MSI put the program: its default folder, or the folder a registered Boba Cloudstream Windows product points into */
     private fun installedByMsi(dir: File): Boolean {
         val here = runCatching { dir.canonicalFile }.getOrNull() ?: return false
         fun same(x: String?): Boolean {
@@ -210,7 +210,7 @@ object UpdateCheck {
             return runCatching { File(text).canonicalFile == here }.getOrDefault(false)
         }
         val local = System.getenv("LOCALAPPDATA")
-        if (local != null && same(local + "\\CloudStream")) return true
+        if (local != null && same(local + "\\Boba Cloudstream Windows")) return true
         return runCatching {
             val root = com.sun.jna.platform.win32.WinReg.HKEY_CURRENT_USER
             val base = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall"
@@ -218,7 +218,7 @@ object UpdateCheck {
                 val path = base + "\\" + key
                 val name = runCatching { com.sun.jna.platform.win32.Advapi32Util.registryGetStringValue(root, path, "DisplayName") }.getOrNull()
                 val windowsInstaller = runCatching { com.sun.jna.platform.win32.Advapi32Util.registryGetIntValue(root, path, "WindowsInstaller") }.getOrNull() == 1
-                if (!windowsInstaller || name == null || !name.equals("CloudStream", ignoreCase = true)) {
+                if (!windowsInstaller || name == null || !name.equals("Boba Cloudstream Windows", ignoreCase = true)) {
                     false
                 } else {
                     val location = runCatching { com.sun.jna.platform.win32.Advapi32Util.registryGetStringValue(root, path, "InstallLocation") }.getOrNull()
@@ -449,7 +449,7 @@ object UpdateCheck {
             downloadError = null
             when (val s = check()) {
                 is Status.Available -> if (!quiet && skipped == s.release.tag) Toasts.show("Version ${s.release.label} is available (you skipped it: the Updates page can bring it back)", false)
-                is Status.UpToDate -> if (!quiet) Toasts.show("CloudStream $currentVersion is the latest version", false)
+                is Status.UpToDate -> if (!quiet) Toasts.show("${AppInfo.productName} $currentVersion is the latest version", false)
                 is Status.Failed -> if (!quiet) Toasts.show("Could not check for updates: ${s.reason}", true)
                 else -> {}
             }
@@ -469,12 +469,13 @@ object UpdateCheck {
         autoCheckJob = scope.launch {
             Startup.revealed.await()
             announceUpdated()
-            delay(4000)
+            // not in the first minute: startup belongs to Home and the chosen extension
+            delay(60_000)
             while (true) {
                 if (autoCheckEnabled && System.currentTimeMillis() - lastChecked >= CHECK_EVERY_MS) {
                     check()
                 }
-                delay(30L * 60 * 1000)
+                delay(60L * 60 * 1000)
             }
         }
     }
@@ -487,7 +488,7 @@ object UpdateCheck {
                 prefs.edit().putString(KEY_LAST_VERSION, currentVersion).apply()
                 val was = parseVersion(before)
                 val now = parseVersion(currentVersion)
-                if (before.isNotBlank() && was != null && now != null && now > was) Toasts.show("CloudStream was updated to $currentVersion", false)
+                if (before.isNotBlank() && was != null && now != null && now > was) Toasts.show("${AppInfo.productName} was updated to $currentVersion", false)
             }
         }
     }
@@ -511,7 +512,7 @@ object UpdateCheck {
                 close = "Later", width = 480.dp,
             ) {
                 FText(
-                    "CloudStream ${release.label} is downloaded and checked. The app closes now, installs it and opens again in a moment. Your settings, accounts and extensions stay.",
+                    "${AppInfo.productName} ${release.label} is downloaded and checked. The app closes now, installs it and opens again in a moment. Your settings, accounts and extensions stay.",
                     color = Fluent.colors.textSecondary,
                 )
             },
@@ -761,7 +762,7 @@ object UpdateCheck {
      */
     fun install(release: Release, file: File) {
         val kind = installKind
-        val launcher = launcherDir?.let { File(it, "CloudStream.exe") }
+        val launcher = launcherDir?.let { File(it, "Boba Cloudstream.exe") }
         val launcherPath = System.getProperty("jpackage.app-path")?.takeIf { File(it).isFile }
         if (kind == InstallKind.Other || launcherPath == null || !file.isFile) {
             DesktopPlatform.openExternalBrowser(release.pageUrl)
@@ -798,9 +799,9 @@ object UpdateCheck {
                 script.append("rmdir /s /q \"${cmdPath(extract.absolutePath)}\" 2>NUL\r\nmkdir \"${cmdPath(extract.absolutePath)}\"\r\n")
                 script.append("\"${tar.absolutePath}\" -xf \"${cmdPath(file.absolutePath)}\" -C \"${cmdPath(extract.absolutePath)}\"\r\n")
                 script.append("set \"CS_SRC=\"\r\n")
-                script.append("if exist \"${cmdPath(extract.absolutePath)}\\CloudStream.exe\" set \"CS_SRC=${cmdPath(extract.absolutePath)}\"\r\n")
-                script.append("if not defined CS_SRC for /d %%D in (\"${cmdPath(extract.absolutePath)}\\*\") do if exist \"%%D\\CloudStream.exe\" set \"CS_SRC=%%D\"\r\n")
-                script.append("if not defined CS_SRC (echo no CloudStream.exe in the zip >> \"%CS_LOG%\" & goto restart)\r\n")
+                script.append("if exist \"${cmdPath(extract.absolutePath)}\\Boba Cloudstream.exe\" set \"CS_SRC=${cmdPath(extract.absolutePath)}\"\r\n")
+                script.append("if not defined CS_SRC for /d %%D in (\"${cmdPath(extract.absolutePath)}\\*\") do if exist \"%%D\\Boba Cloudstream.exe\" set \"CS_SRC=%%D\"\r\n")
+                script.append("if not defined CS_SRC (echo no Boba Cloudstream.exe in the zip >> \"%CS_LOG%\" & goto restart)\r\n")
                 script.append("rmdir /s /q \"${cmdPath(File(target, "app").absolutePath)}\"\r\nrmdir /s /q \"${cmdPath(File(target, "runtime").absolutePath)}\"\r\n")
                 script.append("robocopy \"%CS_SRC%\" \"${cmdPath(target.absolutePath)}\" /E /XD data /R:3 /W:1 /NFL /NDL /NJH /NJS >> \"%CS_LOG%\"\r\n")
                 script.append("rmdir /s /q \"${cmdPath(extract.absolutePath)}\" 2>NUL\r\n")

@@ -600,15 +600,22 @@ object DesktopBootstrap {
                 }
                 mainPluginsLoadedEvent.invoke(loadedHome)
 
-                ioSafe {
-                    // the first screen is built first: loading every extension at the same time took the CPU from it
-                    com.lagradost.cloudstream3.plugins.PluginLoadGate.awaitFirstFrame()
-                    if (settingsManager.getBoolean(act.getString(R.string.auto_update_plugins_key), true)) {
-                        PluginManager.___DO_NOT_CALL_FROM_A_PLUGIN_updateAllOnlinePluginsAndLoadThem(act)
-                    } else {
-                        ___DO_NOT_CALL_FROM_A_PLUGIN_loadAllOnlinePlugins(act)
-                    }
+                // Lazy extension loading: only the Home extension above is loaded at startup. The rest load when
+                // something needs them (another source picked, a search across all extensions, the extensions
+                // page, a title from another extension) — see PluginManager.ensureAllPluginsLoaded. Loading all
+                // of them on every start was the biggest CPU/RAM cost of the first minute and kept the sandbox
+                // worker alive even when the user only watched from the Home source.
+                PluginManager.deferStartupLoad()
+                com.lagradost.desktop.net.PluginLoadState.finishStartupLoadDeferred()
 
+                ioSafe {
+                    // Extension updates: at least a minute after start, at most once a day, one at a time
+                    // (PluginManager.checkPluginUpdatesDeferred). Never in the first minute of use.
+                    com.lagradost.cloudstream3.plugins.PluginLoadGate.awaitFirstFrame()
+                    kotlinx.coroutines.delay(60_000)
+                    if (settingsManager.getBoolean(act.getString(R.string.auto_update_plugins_key), true)) {
+                        PluginManager.checkPluginUpdatesDeferred(act)
+                    }
                     val autoDownloadPlugin = AutoDownloadMode.getEnum(
                         settingsManager.getInt(act.getString(R.string.auto_download_plugins_key), 0)
                     ) ?: AutoDownloadMode.Disable
@@ -618,11 +625,6 @@ object DesktopBootstrap {
                             autoDownloadPlugin
                         )
                     }
-                }
-
-                ioSafe {
-                    com.lagradost.cloudstream3.plugins.PluginLoadGate.awaitFirstFrame()
-                    PluginManager.___DO_NOT_CALL_FROM_A_PLUGIN_loadAllLocalPlugins(act, false)
                 }
             }
         } else {

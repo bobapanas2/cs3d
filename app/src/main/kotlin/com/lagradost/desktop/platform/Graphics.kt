@@ -31,9 +31,11 @@ enum class PerformanceMode(val label: String, val detail: String) {
 
 /** Is this PC a weak one? Memory and processor cores are what decides whether the full look runs smoothly */
 object LowEnd {
-    /** below this much memory (decimal GB as Windows counts it: a 4 GB PC reports about 3.9) the light look is used in Automatic mode */
-    const val MEMORY_GB = 6.0
-    const val CORES = 2
+    /** at or below this much memory (decimal GB as Windows counts it: an 8 GiB PC reports about 8.59, a 4 GB PC about 3.9)
+     * the light look is used in Automatic mode. The old 6 GB / 2-thread bar left typical 8 GB / 4-thread PCs in the full
+     * look, where the two JVM processes alone took over a quarter of a 4 GB PC's memory before any video played. */
+    const val MEMORY_GB = 8.6
+    const val CORES = 4
 
     class Facts(val memoryGb: Double, val cores: Int)
 
@@ -42,7 +44,10 @@ object LowEnd {
         return Facts(memory, Runtime.getRuntime().availableProcessors())
     }
 
-    fun isLowEnd(f: Facts): Boolean = f.memoryGb < MEMORY_GB || f.cores <= CORES
+    fun isLowEnd(f: Facts): Boolean = f.memoryGb <= MEMORY_GB || f.cores <= CORES
+
+    /** Total physical memory in decimal GB (for RAM-scaled budgets) */
+    fun memoryGb(): Double = measured.memoryGb
 
     private val measured: Facts by lazy { facts() }
 

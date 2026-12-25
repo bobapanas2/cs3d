@@ -219,6 +219,9 @@ object IptvPlaylists {
     /** The playlists that are on, as providers in the engine (again after every change and every load of the extensions) */
     suspend fun syncProviders() {
         load()
+        // No playlist configured/enabled and nothing registered: stay completely out of startup
+        val anyEnabled = synchronized(listLock) { playlists.any { it.enabled } }
+        if (!anyEnabled && allProviders.none { it is IptvApi }) return
         lock.withLock {
             val snapshot = synchronized(listLock) { playlists.toList() }
             allProviders.withLock {

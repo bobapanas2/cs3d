@@ -154,6 +154,14 @@ object UpdateNotices {
     private suspend fun checkLocked() {
         val subscriptions = DataStoreHelper.getAllSubscriptions()
         if (subscriptions.isEmpty()) return
+        // Lazy startup: only the subscribed titles' extensions load (singly), not every installed extension
+        DesktopBootstrap.activityOrNull()?.let { ctx ->
+            for (name in subscriptions.map { it.apiName }.distinct()) {
+                if (APIHolder.getApiFromNameNull(name) == null) {
+                    runCatching { com.lagradost.cloudstream3.plugins.PluginManager.loadSinglePlugin(ctx, name) }
+                }
+            }
+        }
         checking = true
         try {
             coroutineScope {

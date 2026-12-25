@@ -217,6 +217,9 @@ object StremioAddons {
     /** The add-ons with catalogs or meta that are on, as providers in the engine (made again after every change and every load of the extensions) */
     suspend fun syncProviders() {
         load()
+        // Nothing configured/enabled and nothing registered: stay completely out of startup
+        val anyEnabled = synchronized(listLock) { addons.any { it.enabled && it.manifest != null } }
+        if (!anyEnabled && allProviders.none { it is StremioApi }) return
         lock.withLock {
             val snapshot = synchronized(listLock) { addons.toList() }
             allProviders.withLock {
@@ -250,6 +253,8 @@ object StremioAddons {
         ioSafe {
             com.lagradost.cloudstream3.plugins.PluginLoadGate.awaitFirstFrame()
             load()
+            // Only start when the user actually enabled an add-on (the default Cinemeta entry is off)
+            if (synchronized(listLock) { addons.none { it.enabled } }) return@ioSafe
             syncProviders()
             val last = prefs().getLong(PREF + "_checked", 0L)
             val missingManifest = synchronized(listLock) { addons.any { it.enabled && it.manifest == null } }

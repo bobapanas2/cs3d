@@ -2690,6 +2690,12 @@ class ResultViewModel2 : ViewModel() {
 
             // set api
             var api = APIHolder.getApiFromNameNull(apiName) ?: APIHolder.getApiFromUrlNull(url)
+            // Lazy startup: a title from an extension that has not loaded yet (library, history, a link) loads
+            // that one extension now instead of failing with "provider does not exist".
+            if (api == null && activity != null && apiName.isNotBlank()) {
+                runCatching { com.lagradost.cloudstream3.plugins.PluginManager.loadSinglePlugin(activity, apiName) }
+                api = APIHolder.getApiFromNameNull(apiName) ?: APIHolder.getApiFromUrlNull(url)
+            }
             // desktop: an extension being updated is unloaded and loaded again (a few seconds in the sandbox, ~30 s after start): a title opened
             // then said "This provider does not exist". It is waited for (the page shows its loading state meanwhile).
             if (api == null && apiName.isNotBlank()) {

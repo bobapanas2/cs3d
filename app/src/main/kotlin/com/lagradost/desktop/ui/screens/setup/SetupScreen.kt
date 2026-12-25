@@ -136,8 +136,8 @@ private fun WelcomeStep() {
     var selected by remember { mutableStateOf(prefs.getString(ctx.getString(R.string.locale_key), null) ?: "en") }
     var filter by remember { mutableStateOf("") }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        com.lagradost.desktop.ui.components.brandLogo()?.let { androidx.compose.foundation.Image(it, "CloudStream", Modifier.size(64.dp)) }
-        FText("Welcome to CloudStream", style = Fluent.type.title.copy(fontSize = 34.sp, lineHeight = 42.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Black))
+        com.lagradost.desktop.ui.components.brandLogo()?.let { androidx.compose.foundation.Image(it, com.lagradost.desktop.AppInfo.SHORT_NAME, Modifier.size(64.dp)) }
+        FText("Welcome to " + com.lagradost.desktop.AppInfo.productName, style = Fluent.type.title.copy(fontSize = 34.sp, lineHeight = 42.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Black))
         FText("Stream movies, series and anime from the extensions you add. First, pick the language of the app.", color = c.textSecondary)
         TextBox(filter, { filter = it }, Modifier.fillMaxWidth(), placeholder = "Search languages", leadingIcon = Icons.Language)
         val langs = appLanguages.filter { filter.isBlank() || it.first.contains(filter, true) || it.second.contains(filter, true) }

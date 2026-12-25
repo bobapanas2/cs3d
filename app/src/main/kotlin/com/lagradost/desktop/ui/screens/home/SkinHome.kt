@@ -86,7 +86,7 @@ internal fun SkinHero(spec: SkinSpec, all: List<LoadResponse>, height: Dp, width
     if (onCompose != null) SideEffect(onCompose)
     val c = Fluent.colors
     val gutter = 36.dp + LocalDockStart.current
-    val items = remember(all, all.size) { all.take(8) }
+    val items = remember(all, all.size) { all.take(3) }
     var index by remember { mutableStateOf(0) }
     val source = rememberInteraction()
     val hovered by source.collectIsHoveredAsState()

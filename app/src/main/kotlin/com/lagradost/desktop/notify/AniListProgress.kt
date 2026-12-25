@@ -27,6 +27,11 @@ object AniListProgress {
         val now = System.currentTimeMillis()
         cached?.let { (at, m) -> if (!force && now - at < CACHE_MS) return@withContext m }
         val repo = SyncRepo(AccountManager.aniListApi)
+        // Not signed in: no sync work at startup at all
+        if (runCatching { repo.authData() }.getOrNull() == null) {
+            cached = now to emptyMap()
+            return@withContext emptyMap()
+        }
         val library = runCatching { repo.library().getOrNull() }.getOrNull()
         val out = HashMap<Int, Entry>()
         library?.allLibraryLists?.forEach { list ->

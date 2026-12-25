@@ -6,9 +6,11 @@ import com.lagradost.desktop.ui.fluent.Appearance
 /**
  * Immutable resource budget for the out-of-process extension sandbox worker ([IsolatedHost] and [WorkerCds]).
  *
- * Normal mode keeps full desktop limits, 5-minute browsing retention, eager startup prewarm, and AppCDS training.
- * Low-end mode tightens Windows Job Object and JVM memory caps, shortens idle eviction timers, caps concurrent
- * plugin reloads to 2, defers worker boot until first extension demand, and disables AppCDS training.
+ * The worker only lives while an extension is actually in use: it is never prewarmed at startup (the measured idle
+ * worker was 433-484 MB private, most of it paid before the user opened anything) and it is evicted after at most
+ * 60 s idle in every mode. Low-end mode additionally tightens the Windows Job Object and JVM memory caps (scaled by
+ * total RAM), caps concurrent plugin reloads to 2, and disables AppCDS training. The sandbox itself is unchanged:
+ * the worker stays an isolated AppContainer process, it just is not kept alive for nothing.
  */
 data class WorkerResourceBudget(
     val profileKey: String,
@@ -40,20 +42,21 @@ data class WorkerResourceBudget(
         const val PROFILE_NORMAL = "normal"
         const val PROFILE_LOW_END = "low-end"
 
-        const val NORMAL_JOB_MEMORY_LIMIT_BYTES = 1_536L * 1024 * 1024
-        const val LOW_END_JOB_MEMORY_LIMIT_BYTES = 768L * 1024 * 1024
+        const val NORMAL_JOB_MEMORY_LIMIT_BYTES = 1_024L * 1024 * 1024
+        const val LOW_END_JOB_MEMORY_LIMIT_BYTES = 512L * 1024 * 1024
 
-        const val NORMAL_IDLE_TIMEOUT_MS = 5 * 60_000L
-        const val NORMAL_PLAYBACK_IDLE_TIMEOUT_MS = 60_000L
+        const val NORMAL_IDLE_TIMEOUT_MS = 60_000L
+        const val NORMAL_PLAYBACK_IDLE_TIMEOUT_MS = 30_000L
         const val LOW_END_IDLE_TIMEOUT_MS = 60_000L
         const val LOW_END_PLAYBACK_IDLE_TIMEOUT_MS = 15_000L
 
-        val lowEnd = WorkerResourceBudget(
+        /** Low-end budget scaled by total RAM: a 4 GB PC gets a smaller worker heap than an 8 GB one. */
+        fun lowEndFor(memoryGb: Double): WorkerResourceBudget = WorkerResourceBudget(
             profileKey = PROFILE_LOW_END,
-            jobMemoryLimitBytes = LOW_END_JOB_MEMORY_LIMIT_BYTES,
+            jobMemoryLimitBytes = if (memoryGb <= 4.5) 448L * 1024 * 1024 else LOW_END_JOB_MEMORY_LIMIT_BYTES,
             initialHeapMb = 16,
-            maxHeapMb = 384,
-            maxMetaspaceMb = 192,
+            maxHeapMb = if (memoryGb <= 4.5) 224 else 256,
+            maxMetaspaceMb = if (memoryGb <= 4.5) 128 else 160,
             threadStackMb = 1,
             maxHeapFreeRatio = 20,
             minHeapFreeRatio = 5,
@@ -64,20 +67,22 @@ data class WorkerResourceBudget(
             allowCdsTraining = false,
         )
 
+        val lowEnd: WorkerResourceBudget get() = lowEndFor(com.lagradost.desktop.platform.LowEnd.memoryGb())
+
         fun normal(availableProcessors: Int = Runtime.getRuntime().availableProcessors()): WorkerResourceBudget =
             WorkerResourceBudget(
                 profileKey = PROFILE_NORMAL,
                 jobMemoryLimitBytes = NORMAL_JOB_MEMORY_LIMIT_BYTES,
-                initialHeapMb = 64,
-                maxHeapMb = 768,
-                maxMetaspaceMb = 384,
-                threadStackMb = 2,
-                maxHeapFreeRatio = 30,
+                initialHeapMb = 32,
+                maxHeapMb = 512,
+                maxMetaspaceMb = 256,
+                threadStackMb = 1,
+                maxHeapFreeRatio = 20,
                 minHeapFreeRatio = 10,
                 idleTimeoutMs = NORMAL_IDLE_TIMEOUT_MS,
                 playbackIdleTimeoutMs = NORMAL_PLAYBACK_IDLE_TIMEOUT_MS,
-                maxReloadConcurrency = availableProcessors.coerceIn(2, 6),
-                allowPrewarm = true,
+                maxReloadConcurrency = availableProcessors.coerceIn(2, 4),
+                allowPrewarm = false,
                 allowCdsTraining = true,
             )
 

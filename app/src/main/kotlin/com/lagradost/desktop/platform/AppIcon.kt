@@ -9,7 +9,7 @@ import java.io.ByteArrayInputStream
 import java.util.concurrent.CompletableFuture
 import javax.imageio.ImageIO
 
-/** The CloudStream logo for the taskbar, Alt+Tab and the window; the exe itself gets icon.ico from the packaging */
+/** The Boba Cloudstream logo for the taskbar, Alt+Tab and the window; the exe itself gets icon.ico from the packaging */
 object AppIcon {
     private val SIZES = intArrayOf(16, 20, 24, 32, 40, 48, 64, 128, 256)
 
@@ -20,7 +20,7 @@ object AppIcon {
 
     /** Own identity for the taskbar (not "java"), so the window shows its own icon and groups under it */
     fun setAppId() {
-        runCatching { com.sun.jna.platform.win32.Shell32.INSTANCE.SetCurrentProcessExplicitAppUserModelID(com.sun.jna.WString("CloudStream.Desktop")) }
+        runCatching { com.sun.jna.platform.win32.Shell32.INSTANCE.SetCurrentProcessExplicitAppUserModelID(com.sun.jna.WString("Boba.Cloudstream.Windows")) }
     }
 
     /** Runs [setAppId] off the main thread so JNA native load overlaps with runtime startup; join before creating the window. */

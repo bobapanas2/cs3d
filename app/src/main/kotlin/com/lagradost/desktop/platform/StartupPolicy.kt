@@ -34,8 +34,8 @@ data class StartupPolicy(
         const val STANDARD_WATCHDOG_IDLE_MS = 500L
         const val LOW_END_WATCHDOG_IDLE_MS = 1_000L
         const val WATCHDOG_OVERDUE_MS = 200L
-        const val LOW_END_DEFERRED_WARMUP_DELAY_MS = 4_000L
-        const val LOW_END_DEFERRED_ANILIST_DELAY_MS = 8_000L
+        const val LOW_END_DEFERRED_WARMUP_DELAY_MS = 15_000L
+        const val LOW_END_DEFERRED_ANILIST_DELAY_MS = 30_000L
 
         /** Pure evaluation of startup decisions from explicit hardware and preference flags. */
         fun evaluate(

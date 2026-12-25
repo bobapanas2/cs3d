@@ -399,7 +399,11 @@ object Appearance {
     /** Corner radius of cards, posters and dialogs (dp); controls use half of it */
     var cornerRadius by mutableIntStateOf(12)
     var density by mutableStateOf(Density.Standard)
-    var posterSize by mutableStateOf(PosterSize.Large)
+    /** What the user chose; [posterSize] is what is in force (a weak PC caps it at Medium: fewer, smaller decoded posters) */
+    var posterSizeChoice by mutableStateOf(PosterSize.Large)
+    var posterSize: PosterSize
+        get() = if (light && posterSizeChoice == PosterSize.Large) PosterSize.Medium else posterSizeChoice
+        set(value) { posterSizeChoice = value }
     var backdrop by mutableStateOf(Backdrop.Black)
 
     /** See-through bars and panels over artwork */
@@ -463,8 +467,11 @@ object Appearance {
     /** Shelves zoom the poster under the pointer */
     var hoverZoom by mutableStateOf(true)
 
-    /** Video: mpv draws with its own GPU renderer in a window of its own and the controls float above it (beta); applies to the next video */
-    var nativePlayer by mutableStateOf(false)
+    /** Video: mpv draws with its own GPU renderer in a window of its own and the controls float above it; applies to the next video.
+     * On by default on Windows: the standard player copies every frame through RAM and Skia (measured about twice the
+     * processor of the GPU player for the same video), which is the single biggest cost of watching on a weak PC.
+     * If the overlay cannot work on a PC, ControlsGuard falls back to the standard player by itself and saves that. */
+    var nativePlayer by mutableStateOf(com.lagradost.desktop.DesktopPlatform.isWindows)
 
     /** The automatic choice of a source puts 4K, REMUX and very large files behind the lighter ones: they stall on slow hosts and weak graphics cards (the Sources list still has them) */
     var smoothSources by mutableStateOf(true)
@@ -596,7 +603,7 @@ object Appearance {
             cornerRadius = p.getInt(PREFIX + "radius", 12).coerceIn(0, 28)
             density = enumOf(p.getString(PREFIX + "density", null), Density.Standard)
             val savedPoster = p.getString(PREFIX + "poster", null)
-            posterSize = if (!cinema && (savedPoster == null || savedPoster == "Medium")) PosterSize.Large else enumOf(savedPoster, PosterSize.Large)
+            posterSizeChoice = if (!cinema && (savedPoster == null || savedPoster == "Medium")) PosterSize.Large else enumOf(savedPoster, PosterSize.Large)
             // the minimal look (2026-10-07): a flat page by default; once, an older saved "Ambient" becomes "Solid" too (it can be picked again)
             val savedBackdrop = if (!p.getBoolean(PREFIX + "minimal_v1", false)) null else p.getString(PREFIX + "backdrop", null)
             backdrop = if (!cinema && (savedBackdrop == null || savedBackdrop == "Solid")) Backdrop.Black else enumOf(savedBackdrop, Backdrop.Black)
@@ -611,7 +618,11 @@ object Appearance {
             surfaceTint = enumOf(p.getString(PREFIX + "surface_tint", null), SurfaceTint.Balanced)
             navAccentPill = p.getBoolean(PREFIX + "nav_colored_pill", false)
             smoothMotion = p.getBoolean(PREFIX + "smooth_motion", true)
-            nativePlayer = p.getBoolean(PREFIX + "native_player", false)
+            nativePlayer = if (!p.getBoolean(PREFIX + "native_player_default_v2", false)) {
+                // one-time: the GPU player becomes the Windows default (see above); a later explicit choice is kept
+                p.edit().putBoolean(PREFIX + "native_player_default_v2", true).apply()
+                com.lagradost.desktop.DesktopPlatform.isWindows
+            } else p.getBoolean(PREFIX + "native_player", com.lagradost.desktop.DesktopPlatform.isWindows)
             smoothSources = p.getBoolean(PREFIX + "smooth_sources", true)
             downloadQuality = enumOf(p.getString(PREFIX + "download_quality", null), com.lagradost.desktop.net.DownloadQuality.Fhd)
             downloadSpeedMb = p.getInt(PREFIX + "download_speed_mb", 0)
@@ -664,7 +675,7 @@ object Appearance {
                 .putString(PREFIX + "nav_style", navStyle.name)
                 .putInt(PREFIX + "radius", cornerRadius)
                 .putString(PREFIX + "density", density.name)
-                .putString(PREFIX + "poster", posterSize.name)
+                .putString(PREFIX + "poster", posterSizeChoice.name)
                 .putString(PREFIX + "backdrop", backdrop.name)
                 .putBoolean(PREFIX + "minimal_v1", true)
                 .putBoolean(PREFIX + "cinema_v1", true)
@@ -725,7 +736,7 @@ object Appearance {
         touchSwipes = TouchSwipes.Auto
         navPosition = NavPosition.Floating; navStyle = NavStyle.Hover; cornerRadius = 12; density = Density.Standard
         posterSize = PosterSize.Large; backdrop = Backdrop.Black; buttonStyle = ButtonStyle.White; surfaceTint = SurfaceTint.Balanced; navAccentPill = false; glass = true; motion = Motion.Full; performance = PerformanceMode.Auto; uiScale = 1f
-        playerStyle = PlayerStyle.Modern; startupAnimation = true; hoverZoom = true; smoothMotion = true; nativePlayer = false; smoothSources = true; downloadQuality = com.lagradost.desktop.net.DownloadQuality.Fhd; hideTitleBar = true; upscaler = Upscaler.Off; autoSkipStamps = false; autoSkipDelay5s = false; showRemainingTime = false; dockAutoHide = false; dimmer = 0f; tmdbEnabled = true; seekPreviews = true; controlsHideSeconds = 2; controlsGuard = true; tmdbRegion = ""; theme = Themes.DEFAULT_ID; palette = Themes.DEFAULT_ID; themeGlow = false; skinLayout = true; hideSpoilers = true; hideSpoilerTitles = false
+        playerStyle = PlayerStyle.Modern; startupAnimation = true; hoverZoom = true; smoothMotion = true; nativePlayer = com.lagradost.desktop.DesktopPlatform.isWindows; smoothSources = true; downloadQuality = com.lagradost.desktop.net.DownloadQuality.Fhd; hideTitleBar = true; upscaler = Upscaler.Off; autoSkipStamps = false; autoSkipDelay5s = false; showRemainingTime = false; dockAutoHide = false; dimmer = 0f; tmdbEnabled = true; seekPreviews = true; controlsHideSeconds = 2; controlsGuard = true; tmdbRegion = ""; theme = Themes.DEFAULT_ID; palette = Themes.DEFAULT_ID; themeGlow = false; skinLayout = true; hideSpoilers = true; hideSpoilerTitles = false
         FluentSettings.chooseAccent(null)
         FluentSettings.chooseButtonColor(null)
         save()

@@ -20,6 +20,11 @@ object HighPerformance {
     internal const val NORMAL_SOFT_MAX = 512L * 1024 * 1024
     /** The light look (a weak PC): the heap is tidied up sooner still, its pages go back to Windows */
     internal const val LIGHT_SOFT_MAX = 320L * 1024 * 1024
+    /** Light look on a PC with at most ~4 GB: live data is 60-150 MB, so a 256 MB target still leaves garbage room */
+    internal const val LIGHT_SOFT_MAX_4GB = 256L * 1024 * 1024
+
+    internal fun lightSoftMax(memoryGb: Double = LowEnd.memoryGb()): Long =
+        if (memoryGb <= 4.5) LIGHT_SOFT_MAX_4GB else LIGHT_SOFT_MAX
     internal const val SMOOTH_SOFT_MAX = 2048L * 1024 * 1024
     internal const val NORMAL_PRIORITY_CLASS = 0x00000020
     internal const val ABOVE_NORMAL_PRIORITY_CLASS = 0x00008000
@@ -70,7 +75,7 @@ object HighPerformance {
     ) {
         val effectiveHigh = highPerformance && !light
         val target = when {
-            light -> LIGHT_SOFT_MAX
+            light -> lightSoftMax()
             effectiveHigh -> SMOOTH_SOFT_MAX
             else -> NORMAL_SOFT_MAX
         }

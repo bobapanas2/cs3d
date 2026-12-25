@@ -58,6 +58,7 @@ import com.lagradost.cloudstream3.utils.UiText
 import com.lagradost.cloudstream3.utils.downloader.DownloadFileManagement.sanitizeFilename
 import com.lagradost.cloudstream3.utils.extractorApis
 import com.lagradost.cloudstream3.utils.txt
+import kotlinx.coroutines.sync.withLock
 import dalvik.system.PathClassLoader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -442,6 +443,37 @@ object PluginManager {
     }
 
     /**
+     * desktop: lazy extension loading. At startup only the Home extension is loaded; the rest stay unloaded
+     * (no classes, no sandbox worker work for them) until something actually needs every extension: a search
+     * across all extensions, the extensions page, a download queue resume, or the user picking another source
+     * (that one loads singly, see [prioritizePluginByName]). Loading every installed extension on every start
+     * was the biggest part of the first minute's CPU and kept the sandbox worker alive for nothing.
+     */
+    @Volatile
+    var deferredStartupLoad: Boolean = false
+        private set
+
+    private val deferredLoadLock = kotlinx.coroutines.sync.Mutex()
+
+    /** Marks the not-yet-loaded extensions as deferred (called by the desktop bootstrap after Home loaded). */
+    fun deferStartupLoad() {
+        deferredStartupLoad = true
+    }
+
+    /** Loads every deferred extension now (once); a no-op when nothing is deferred. Safe to call concurrently. */
+    suspend fun ensureAllPluginsLoaded(context: Context) {
+        if (!deferredStartupLoad) return
+        deferredLoadLock.withLock {
+            if (!deferredStartupLoad) return
+            // clear first: a failure below must not make every later search retry the whole load
+            deferredStartupLoad = false
+            Log.i(TAG, "Loading the deferred extensions (something needs them all)")
+            ___DO_NOT_CALL_FROM_A_PLUGIN_loadAllOnlinePlugins(context)
+            ___DO_NOT_CALL_FROM_A_PLUGIN_loadAllLocalPlugins(context, false)
+        }
+    }
+
+    /**
      * Needs to be run before other plugin loading because plugin loading can not be overwritten
      * 1. Gets all online data about the downloaded plugins
      * 2. If disabled do nothing
@@ -462,15 +494,42 @@ object PluginManager {
 
         // desktop: the update check downloads and converts extensions, which is not urgent and must not compete with the first minutes of use
         kotlinx.coroutines.delay(4_000)
+        checkPluginUpdates(activity, sequential = false)
+    }
+
+    /**
+     * desktop: the deferred startup update check. At most once per 24 hours, one repository and one download at a
+     * time, and an extension that is not loaded yet is only replaced on disk (it loads with the new version when
+     * first needed) instead of being loaded just because it updated. The old behaviour fetched every repository
+     * in parallel and downloaded/converted every outdated extension in parallel a few seconds after start, in
+     * both processes, while the window was being used.
+     */
+    suspend fun checkPluginUpdatesDeferred(activity: Activity) {
+        val key = "desktop_plugin_update_checked_at"
+        val now = System.currentTimeMillis()
+        val last = getKey<Long>(key) ?: 0L
+        if (now - last < 24L * 60 * 60 * 1000) {
+            Log.i(TAG, "Extension update check skipped (last one ${((now - last) / 3_600_000)} h ago)")
+            return
+        }
+        setKey(key, now)
+        checkPluginUpdates(activity, sequential = true)
+    }
+
+    private suspend fun checkPluginUpdates(activity: Activity, sequential: Boolean) {
 
         val urls = (getKey<Array<RepositoryData>>(REPOSITORIES_KEY)
             ?: emptyArray()) + PREBUILT_REPOSITORIES
 
         // desktop: kept per repository: two repositories that list the same .cs3 address kept only the first one's entry, so the copy installed
         // from the second one never matched its own repository and was never updated
-        val onlinePlugins = urls.toList().amap {
-            getRepoPlugins(it) ?: emptyList()
-        }.flatten().distinctBy { it.repositoryData.url to it.plugin.url }
+        val onlinePlugins = if (sequential) {
+            urls.toList().flatMap { getRepoPlugins(it) ?: emptyList() }
+        } else {
+            urls.toList().amap {
+                getRepoPlugins(it) ?: emptyList()
+            }.flatten()
+        }.distinctBy { it.repositoryData.url to it.plugin.url }
 
         // Iterates over all offline plugins, compares to remote repo and returns the plugins which are outdated
         val outdatedPlugins = getPluginsOnline().map { savedData ->
@@ -490,27 +549,37 @@ object PluginManager {
         val updatedPlugins = java.util.Collections.synchronizedList(mutableListOf<String>())
         val updatedPaths = java.util.Collections.synchronizedSet(HashSet<String>())
 
-        outdatedPlugins.amap { pluginData ->
+        suspend fun updateOne(pluginData: OnlinePluginData) {
             if (pluginData.isDisabled) {
-                //updatedPlugins.add(activity.getString(R.string.single_plugin_disabled, pluginData.onlineData.second.name))
                 unloadPlugin(pluginData.savedData.filePath)
             } else if (pluginData.isOutdated) {
+                val path = File(pluginData.savedData.filePath).absolutePath
+                // deferred mode: only an extension that is already loaded (the Home one) is reloaded with the
+                // new version; the rest are replaced on disk and load updated when first needed
+                val alreadyLoaded = synchronized(plugins) { plugins.containsKey(path) } ||
+                    com.lagradost.desktop.isolate.IsolatedHost.owns(path)
                 downloadPlugin(
                     activity,
                     pluginData.onlineData.plugin.url,
                     pluginData.onlineData.plugin.fileHash,
                     pluginData.savedData.internalName,
                     File(pluginData.savedData.filePath),
-                    true
+                    !sequential || alreadyLoaded
                 ).let { success ->
                     if (success) {
+                        if (sequential && !alreadyLoaded) {
+                            // downloadPlugin without loading records version NOT_SET, which would look outdated
+                            // again tomorrow; record the version that was just downloaded
+                            setPluginData(pluginData.savedData.copy(version = pluginData.onlineData.plugin.version))
+                        }
                         updatedPlugins.add(pluginData.onlineData.plugin.name)
                         com.lagradost.desktop.platform.PluginUpdateLog.record(pluginData.onlineData.plugin.name, pluginData.onlineData.plugin.version)
-                        updatedPaths.add(File(pluginData.savedData.filePath).absolutePath)
+                        updatedPaths.add(path)
                     }
                 }
             }
         }
+        if (sequential) outdatedPlugins.forEach { updateOne(it) } else outdatedPlugins.amap { updateOne(it) }
 
         main {
             val uitext = txt(R.string.plugins_updated, updatedPlugins.size)

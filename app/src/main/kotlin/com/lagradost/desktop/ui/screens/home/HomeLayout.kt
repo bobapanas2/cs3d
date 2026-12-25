@@ -155,6 +155,13 @@ object HomeLayout {
         val gen = mixedCacheGen.get()
         val deferred = mixedInFlight.computeIfAbsent(key) {
             mixedScope.async(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+                // Lazy startup: mixed-in sources load singly here (at most MIX_MAX), not at app start
+                val ctx = com.lagradost.desktop.DesktopBootstrap.activityOrNull()
+                if (ctx != null) for (name in sources.filter { it != current }) {
+                    if (com.lagradost.cloudstream3.APIHolder.getApiFromNameNull(name) == null) {
+                        runCatching { com.lagradost.cloudstream3.plugins.PluginManager.loadSinglePlugin(ctx, name) }
+                    }
+                }
                 val apis = sources.filter { it != current }.mapNotNull { com.lagradost.cloudstream3.APIHolder.getApiFromNameNull(it) }
                     .filter { it.hasMainPage && com.lagradost.desktop.core.Kids.allows(it) }
                 if (apis.isEmpty()) return@async emptyList()

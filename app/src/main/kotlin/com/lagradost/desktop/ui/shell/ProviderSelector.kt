@@ -103,18 +103,20 @@ internal fun buildProviderSelectorEntries(
         if (key !in byLowerName) byLowerName[key] = entry
         entry.pluginPath?.let { coveredPaths += PluginLoadState.normalizePath(it) }
     }
-    if (loadState.isLoading && loadState.loadingPaths.isNotEmpty()) {
+    // Still-loading extensions, and deferred ones (lazy startup: only Home loaded, the rest load when picked)
+    // both come from the persisted catalog so the selector lists every installed source from the start.
+    if (loadState.cachedProviders.isNotEmpty()) {
         for (cached in loadState.cachedProviders) {
             if (!cached.hasMainPage) continue
             val normPath = PluginLoadState.normalizePath(cached.pluginPath)
-            if (normPath !in loadState.loadingPaths) continue
+            if (loadState.isLoading && normPath !in loadState.loadingPaths) continue
             coveredPaths += normPath
             val key = cached.name.lowercase()
             if (key in byLowerName) continue
             val parsedTypes = cached.types.mapNotNull { t -> runCatching { TvType.valueOf(t) }.getOrNull() }
             byLowerName[key] = SelectorProvider(
                 name = cached.name,
-                isLoading = true,
+                isLoading = loadState.isLoading,
                 pluginPath = normPath,
                 lang = cached.lang.takeIf { it.isNotBlank() },
                 types = parsedTypes,
@@ -123,6 +125,7 @@ internal fun buildProviderSelectorEntries(
         }
         // First-launch fallback (before provider_catalog.json exists): show pending installed extensions by internalName
         for (plugin in installedOnline) {
+            if (!loadState.isLoading) break
             val normPath = PluginLoadState.normalizePath(plugin.filePath)
             if (normPath !in loadState.loadingPaths || normPath in coveredPaths) continue
             val display = pendingPluginDisplayName(plugin.internalName)
@@ -166,7 +169,7 @@ fun ProviderSelector(modifier: Modifier = Modifier) {
                 )
             }
         }.getOrDefault(emptyList())
-        val installed = if (loadState.isLoading) runCatching { PluginManager.getPluginsOnline().toList() }.getOrDefault(emptyList()) else emptyList()
+        val installed = runCatching { PluginManager.getPluginsOnline().toList() }.getOrDefault(emptyList())
         buildProviderSelectorEntries(loaded, loadState, installed)
     }
     val entryByName = remember(entries) { entries.associateBy { it.name } }
@@ -175,7 +178,7 @@ fun ProviderSelector(modifier: Modifier = Modifier) {
     val selected = apiName?.takeIf { it == random || it in entryByName }
         ?: DataStoreHelper.currentHomePage?.takeIf { it == random || it in entryByName }
         ?: (apiName ?: DataStoreHelper.currentHomePage)?.takeIf {
-            it != random && it != APIRepository.noneApi.name && !it.equals("NONE", true) && (!PluginManager.loadedOnlinePlugins || loadState.isLoading)
+            it != random && it != APIRepository.noneApi.name && !it.equals("NONE", true) && (!PluginManager.loadedOnlinePlugins || loadState.isLoading || PluginManager.deferredStartupLoad)
         }
     val selectedEntry = selected?.let { entryByName[it] }
     var open by remember { mutableStateOf(false) }

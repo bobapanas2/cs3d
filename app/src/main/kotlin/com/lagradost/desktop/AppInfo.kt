@@ -5,33 +5,31 @@ import com.lagradost.cloudstream3.BuildConfig
 /**
  * What the app says about itself and where its people are. New versions come from the GitHub releases of [REPO]; the updater
  * (update/UpdateCheck.kt) downloads and installs them from there.
+ *
+ * Boba Cloudstream Windows is a public fork of CS3D ([UPSTREAM_REPO_URL]), which is built on CloudStream. The fork keeps the
+ * upstream credits, the GPL-3.0 license and the TMDB disclaimer; it is not an official release of CS3D or CloudStream. The
+ * updater must only ever point at the fork ([REPO]), never at upstream, or the app would update itself into plain CS3D.
  */
 object AppInfo {
-    const val REPO = "lelouchcodes11/cs3d"
+    const val REPO = "bobapanas2/cs3d"
     const val REPO_URL = "https://github.com/$REPO"
     const val RELEASES_URL = "$REPO_URL/releases"
 
-    /** CS3D Web: the extensions in a browser, through the CS3D engine on the computer */
-    const val WEB_APP_URL = "https://cs3d-web.vercel.app"
+    /** CS3D upstream, kept for credit in About; never used by the updater */
+    const val UPSTREAM_REPO_URL = "https://github.com/lelouchcodes11/cs3d"
 
-    /** News, new versions, help and feedback */
-    const val TELEGRAM_URL = "https://t.me/cs3d_official"
-
-    /** The community server: chat, help, ideas */
-    const val DISCORD_URL = "https://discord.gg/9XJQx8eYSG"
-
-    /** The product name with its system: "CloudStream for Windows", or "for Linux" on the experimental Linux build */
+    /** The product name with its system: "Boba Cloudstream Windows", or "Linux"/"macOS" on the other builds */
     val productName: String = when {
-        DesktopPlatform.isWindows -> "CloudStream for Windows"
-        DesktopPlatform.isMac -> "CloudStream for macOS"
-        else -> "CloudStream for Linux"
+        DesktopPlatform.isWindows -> "Boba Cloudstream Windows"
+        DesktopPlatform.isMac -> "Boba Cloudstream macOS"
+        else -> "Boba Cloudstream Linux"
     }
 
-    /** Donations from India (UPI and cards) */
-    const val DONATE_URL = "https://razorpay.me/@lelouch11"
+    /** Short name for tight places (rail, tray menu) */
+    const val SHORT_NAME = "Boba Cloudstream"
 
-    /** Donations from anywhere else: Buy Me a Coffee takes international cards */
-    const val DONATE_INTL_URL = "https://buymeacoffee.com/lelouchcodes11"
+    /** Credit line shown next to the Boba name (About, diagnostics, crash log): the upstream work stays credited */
+    const val CREDIT_LINE = "Fork publik berbasis CS3D dan CloudStream \u2014 bukan rilis resmi CS3D atau CloudStream."
 
     val version: String = BuildConfig.DESKTOP_VERSION
 

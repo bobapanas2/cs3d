@@ -1,33 +1,23 @@
 <p align="center">
-  <img src="app/src/main/icons/icon.png" width="96" height="96" alt="CloudStream for Windows icon">
+  <img src="app/src/main/icons/icon.png" width="96" height="96" alt="Boba Cloudstream Windows icon">
 </p>
 
-<h1 align="center">CloudStream for Windows</h1>
+<h1 align="center">Boba Cloudstream Windows</h1>
 
 <p align="center">Movies, series, anime and live TV in a native Windows 10 & 11 desktop app.<br>
 Runs your CloudStream extensions on the desktop, with a real <code>mpv</code> player and a sandbox around every extension.</p>
 
 <p align="center">
   <a href="../../releases/latest"><img alt="Download for Windows" src="https://img.shields.io/badge/Download-Windows%2010%20%7C%2011%20(x64)-0078D4?style=for-the-badge&logo=windows11&logoColor=white"></a>
-  <a href="https://discord.gg/9XJQx8eYSG"><img alt="Discord" src="https://img.shields.io/badge/Discord-Join-5865F2?style=for-the-badge&logo=discord&logoColor=white"></a>
-  <a href="https://t.me/cs3d_official"><img alt="Telegram" src="https://img.shields.io/badge/Telegram-Join-26A5E4?style=for-the-badge&logo=telegram&logoColor=white"></a>
 </p>
 
 <p align="center">
-  <a href="https://razorpay.me/@lelouch11"><img alt="Donate (India) via Razorpay" src="https://img.shields.io/badge/Donate-India%20(UPI%20%26%20cards)-0C2451?style=for-the-badge&logo=razorpay&logoColor=white"></a>
-  <a href="https://buymeacoffee.com/lelouchcodes11"><img alt="Buy Me a Coffee" src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-International-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black"></a>
-</p>
-
-<p align="center">
-  <a href="../../releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/lelouchcodes11/cs3d?include_prereleases&label=release&color=3B7BFF"></a>
+  <a href="../../releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/bobapanas2/cs3d?include_prereleases&label=release&color=3B7BFF"></a>
   <a href="LICENSE"><img alt="License GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-3B7BFF"></a>
 </p>
 
 > [!IMPORTANT]
-> 📢 **Telegram new updates channel: new versions, news and fixes first: [t.me/cs3d_official](https://t.me/cs3d_official)**
-
-> [!TIP]
-> **New: CS3D Web (experimental), your extensions in the browser.** Browse, search every extension at once and play right in your browser, through the CS3D engine on your computer: **https://cs3d-web.vercel.app**
+> **Boba Cloudstream Windows** adalah **fork publik** dari **[CS3D](https://github.com/lelouchcodes11/cs3d)** (CloudStream for Windows), yang dibangun di atas **[CloudStream](https://github.com/recloudstream/cloudstream)**. Fork ini dibuat terbuka untuk menghormati karya pembuat aslinya: kredit CS3D dan CloudStream, lisensi **GPL-3.0**, dan disclaimer TMDB di bawah tetap dipertahankan utuh. Ini **bukan rilis resmi** CS3D maupun CloudStream, dan tidak berafiliasi dengan keduanya. Update aplikasi hanya diambil dari rilis fork ini ([bobapanas2/cs3d](https://github.com/bobapanas2/cs3d)), bukan dari upstream.
 
 > [!NOTE]
 > **A personal project.** I am not a developer. This app was made entirely for my own needs, using vibe coding (building with AI). It is shared as is: expect bugs, glitches and rough edges. Please report issues: I will fix them, but slowly. Pull requests are welcome.
@@ -55,7 +45,7 @@ Get the latest version from **[Releases](../../releases/latest)** (Windows 10 or
 - **MSI** (`….msi`): a standard Windows installer.
 - **Portable** (`…-portable.zip`): unzip anywhere; everything stays in its folder.
 
-**Linux (experimental):** `…-linux-x64.tar.gz`. Unpack it, install your system's libmpv (`sudo apt install libmpv2` on Debian/Ubuntu, `mpv-libs` on Fedora, `mpv` on Arch) and run `CloudStream/bin/CloudStream`. Extensions run without the Windows sandbox and there is no built-in browser page (Cloudflare checks) yet; see `README-LINUX.txt` inside.
+**Linux (experimental):** `…-linux-x64.tar.gz`. Unpack it, install your system's libmpv (`sudo apt install libmpv2` on Debian/Ubuntu, `mpv-libs` on Fedora, `mpv` on Arch) and run `"Boba Cloudstream Linux/bin/Boba Cloudstream"`. Extensions run without the Windows sandbox and there is no built-in browser page (Cloudflare checks) yet; see `README-LINUX.txt` inside.
 
 Windows SmartScreen may warn on first run because the installer is not signed: click **More info → Run anyway**.
 
@@ -99,9 +89,9 @@ Windows SmartScreen may warn on first run because the installer is not signed: c
 ## Help
 
 - **Video stutters:** set **Upscaling** to Off in the player menu.
-- **Window flickers or the app is slow:** try **Settings → Performance**, or start **CloudStream (safe graphics)** from the Start menu.
+- **Window flickers or the app is slow:** try **Settings → Performance**, or start **Boba Cloudstream Windows (safe graphics)** from the Start menu.
 - **A source does not play:** turn off your VPN or Cloudflare WARP, or use **Reload sources** in the player.
-- **Report a bug:** open an [issue](../../issues/new/choose) with **Settings → About → Copy diagnostics**, or ask on [Discord](https://discord.gg/9XJQx8eYSG) or [Telegram](https://t.me/cs3d_official).
+- **Report a bug:** open an [issue](../../issues/new/choose) with **Settings → About → Copy diagnostics**.
 
 ## Build from source
 
@@ -117,13 +107,14 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and [CHANGELOG.md](CHANGELOG.md).
 
 ## Credits
 
+- **[CS3D](https://github.com/lelouchcodes11/cs3d)** (GPL-3.0) by lelouchcodes11: the desktop app this fork is based on. Boba Cloudstream Windows adds its own name, icon and installer identity on top; the original credits below are kept as they were.
 - **[CloudStream](https://github.com/recloudstream/cloudstream)** (GPL-3.0): the engine and extension format this app is built on. This is an independent desktop port, not an official release.
 - **[CS3 Desktop Client](https://github.com/errorcode26/CS3-desktop-client-unofficial)** by errorcode26: UI ideas.
 - Built with [mpv](https://mpv.io), [FFmpeg](https://ffmpeg.org), [Compose Multiplatform](https://github.com/JetBrains/compose-multiplatform), [Anime4K](https://github.com/bloc97/Anime4K), [TorrServer](https://github.com/YouROK/TorrServer) and the [Manrope](https://github.com/sharanda/manrope) font. Data from [TMDB](https://www.themoviedb.org), [AniList](https://anilist.co), [MyAnimeList](https://myanimelist.net), [Simkl](https://simkl.com), [OpenSubtitles](https://www.opensubtitles.com) and [SubDL](https://subdl.com). This product uses the TMDB API but is not endorsed or certified by TMDB.
 
 ## Support
 
-Free and ad-free. A star helps, or donate via [Razorpay](https://razorpay.me/@lelouch11) (India) or [Buy Me a Coffee](https://buymeacoffee.com/lelouchcodes11). News and new versions: [Telegram](https://t.me/cs3d_official). Chat and help: [Discord](https://discord.gg/9XJQx8eYSG).
+Free and ad-free. A star on this fork helps. (The upstream CS3D donation and community links were removed from this fork so nobody donates to the wrong project by mistake; please support the original authors through their own pages, linked in Credits.)
 
 ## Disclaimer
 

@@ -98,7 +98,7 @@ internal fun SkinTopBar(spec: SkinSpec) {
                 IconButton(Icons.Back, { Navigator.back() }, Modifier.noWindowDrag("skinBack"), enabled = Navigator.canGoBack, tooltip = "Back (Alt+Left)", size = com.lagradost.desktop.ui.fluent.BackMetrics.bar, iconSize = com.lagradost.desktop.ui.fluent.BackMetrics.icon)
                 Box(Modifier.width(6.dp))
             } else Box(Modifier.width(12.dp))
-            if (narrow) brandLogo?.let { androidx.compose.foundation.Image(it, "CloudStream", Modifier.size(26.dp).noWindowDrag("skinMark").fluentClickable(rememberInteraction(), true, RoundedCornerShape(6.dp), Role.Button) { Navigator.goTab(Tab.Home) }) }
+            if (narrow) brandLogo?.let { androidx.compose.foundation.Image(it, com.lagradost.desktop.AppInfo.SHORT_NAME, Modifier.size(26.dp).noWindowDrag("skinMark").fluentClickable(rememberInteraction(), true, RoundedCornerShape(6.dp), Role.Button) { Navigator.goTab(Tab.Home) }) }
             else Wordmark(spec)
             Box(Modifier.width(if (narrow) 12.dp else 28.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {

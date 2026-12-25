@@ -130,7 +130,12 @@ object DataStoreHelper {
         get() {
             val ret = searchPreferenceProvidersStrings
             return ret.ifEmpty {
-                context?.filterProviderByPreferredMedia()?.map { it.name } ?: emptyList()
+                // desktop lazy startup: deferred extensions are not loaded yet, but they are still searchable
+                // (the first search loads them); the persisted catalog names them
+                val loaded = context?.filterProviderByPreferredMedia()?.map { it.name } ?: emptyList()
+                val deferred = com.lagradost.desktop.net.PluginLoadState.cachedProviders()
+                    .filter { it.hasMainPage }.map { it.name }
+                (loaded + deferred).distinct()
             }
         }
         set(value) {

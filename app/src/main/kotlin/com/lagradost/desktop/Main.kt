@@ -117,7 +117,8 @@ fun main(args: Array<String>) {
             val dir = if (AndroidRuntime.isInitialized) AndroidRuntime.dataDir else AndroidRuntime.defaultDataDir()
             dir.mkdirs()
             val crashReport = buildString {
-                appendLine("CloudStream Desktop Crash Log")
+                appendLine("${com.lagradost.desktop.AppInfo.productName} Crash Log")
+                appendLine(com.lagradost.desktop.AppInfo.CREDIT_LINE)
                 appendLine("Date: ${java.util.Date()}")
                 appendLine("Thread: ${thread.name}")
                 appendLine("Exception: $summary")
@@ -183,7 +184,7 @@ fun main(args: Array<String>) {
     com.lagradost.desktop.platform.Graphics.installBrowserRuntimePolicy(lowEndFallback = lightPc)
     // High performance (Settings > General > Performance): more of this PC for a smooth window, see HighPerformance
     val highPc = !lightPc && com.lagradost.desktop.ui.fluent.Appearance.highPerformanceFromPrefs()
-    System.setProperty("skiko.gpu.resourceCacheLimit", System.getProperty("skiko.gpu.resourceCacheLimit") ?: if (lightPc) "33554432" else if (highPc) "268435456" else "67108864")
+    System.setProperty("skiko.gpu.resourceCacheLimit", System.getProperty("skiko.gpu.resourceCacheLimit") ?: if (lightPc) "16777216" else if (highPc) "268435456" else "67108864")
     // the normal target too: the launcher's fixed -XX:SoftMaxHeapSize=512m left the collector no room on a PC with 32 GB or more (see HighPerformance.softMax)
     com.lagradost.desktop.platform.HighPerformance.applyMode(lightPc, highPc)
     com.lagradost.cloudstream3.utils.ImageLoader.applyPerformanceMode(lightPc, highPc)

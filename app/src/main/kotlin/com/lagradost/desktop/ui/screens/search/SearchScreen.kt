@@ -130,7 +130,11 @@ private fun activeProviders(types: List<TvType>, selectedApis: Set<String>): Set
         ?.ifEmpty { default } ?: default).mapNotNull { it.toIntOrNull() }
     val settings = ctx.getApiSettings()
     val notFiltered = selectedApis.filter { settings.contains(it) }
-        .map { name -> name to getApiFromNameNull(name)?.supportedTypes }
+        .map { name ->
+            name to (getApiFromNameNull(name)?.supportedTypes
+                ?: com.lagradost.desktop.net.PluginLoadState.cachedProvider(name)?.types
+                    ?.mapNotNull { t -> runCatching { TvType.valueOf(t) }.getOrNull() }?.toSet())
+        }
         .filter { (_, t) -> t?.any { preferredTypes.contains(it.ordinal) } == true }
     return notFiltered.filter { (_, t) -> t?.any { types.contains(it) } == true }
         .ifEmpty { notFiltered }.map { it.first }.toSet()

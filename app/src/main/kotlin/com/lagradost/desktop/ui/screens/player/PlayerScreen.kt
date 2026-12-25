@@ -283,7 +283,7 @@ fun PlayerScreen(entry: Entry, route: Route.Player) {
         onDispose {
             com.lagradost.desktop.platform.WinMedia.handler = null
             com.lagradost.desktop.platform.WinMedia.keepAwake(false)
-            com.lagradost.desktop.ui.shell.ShellState.windowTitle = "CloudStream"
+            com.lagradost.desktop.ui.shell.ShellState.windowTitle = com.lagradost.desktop.AppInfo.productName
             session.exitFullscreen()
             if (session.pip) session.setPip(false)
             session.release()
@@ -296,7 +296,7 @@ fun PlayerScreen(entry: Entry, route: Route.Player) {
     }
     // the taskbar shows what is playing
     LaunchedEffect(session.title, session.episodeLabel) {
-        if (session.title.isNotBlank()) com.lagradost.desktop.ui.shell.ShellState.windowTitle = listOfNotNull(session.title, session.episodeLabel).joinToString(" · ") + " — CloudStream"
+        if (session.title.isNotBlank()) com.lagradost.desktop.ui.shell.ShellState.windowTitle = listOfNotNull(session.title, session.episodeLabel).joinToString(" · ") + " — " + com.lagradost.desktop.AppInfo.productName
     }
     PlayerContent(session)
 }

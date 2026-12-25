@@ -188,7 +188,7 @@ object DesktopTrayNotifications {
         val d = data(NIF_MESSAGE or NIF_ICON or NIF_TIP)
         d.uCallbackMessage = WM_TRAY
         d.hIcon = hicon
-        fill(d.szTip, "CloudStream")
+        fill(d.szTip, com.lagradost.desktop.AppInfo.productName)
         if (shell?.Shell_NotifyIconW(NIM_ADD, d) != true) Log.w(TAG, "Shell_NotifyIcon(NIM_ADD) failed") else Log.i(TAG, "tray icon added")
     }
 
@@ -225,7 +225,7 @@ object DesktopTrayNotifications {
         val u = user ?: return
         val menu = u.CreatePopupMenu() ?: return
         try {
-            u.AppendMenuW(menu, MF_STRING, CMD_OPEN.toLong(), com.sun.jna.WString(com.lagradost.desktop.i18n.Tr.t("Open CloudStream")))
+            u.AppendMenuW(menu, MF_STRING, CMD_OPEN.toLong(), com.sun.jna.WString(com.lagradost.desktop.i18n.Tr.t("Open Boba Cloudstream")))
             u.AppendMenuW(menu, MF_SEPARATOR, 0, null)
             u.AppendMenuW(menu, MF_STRING, CMD_EXIT.toLong(), com.sun.jna.WString(com.lagradost.desktop.i18n.Tr.t("Exit")))
             val p = IntArray(2)
@@ -266,7 +266,7 @@ object DesktopTrayNotifications {
         if (title.isNullOrBlank() && text.isNullOrBlank()) return
 
         lastClickedNotification = notification
-        val displayTitle = if (!title.isNullOrBlank()) title else "CloudStream"
+        val displayTitle = if (!title.isNullOrBlank()) title else com.lagradost.desktop.AppInfo.productName
         val displayText = text ?: ""
         val kind = when {
             displayText.contains("error", ignoreCase = true) || displayText.contains("failed", ignoreCase = true) -> NIIF_ERROR

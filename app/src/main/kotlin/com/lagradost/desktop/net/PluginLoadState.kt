@@ -83,6 +83,12 @@ object PluginLoadState {
         }
     }
 
+    /** Installed-but-not-yet-loaded providers from the persisted catalog (lazy startup). */
+    fun cachedProviders(): List<CachedProvider> = _state.value.cachedProviders
+
+    fun cachedProvider(name: String): CachedProvider? =
+        _state.value.cachedProviders.firstOrNull { it.name == name }
+
     /** Returns persisted `apiName -> pluginPath` hints for prioritizing the previously selected extension on launch. */
     fun cachedHints(): Map<String, String> =
         _state.value.cachedProviders.associate { it.name to it.pluginPath }
@@ -137,10 +143,21 @@ object PluginLoadState {
         persistCatalogAsync()
     }
 
+    /**
+     * Startup loaded only the Home extension; the rest are deferred until needed. The selector must not show a
+     * forever "loading" state: it lists the installed extensions from the persisted catalog instead, and picking
+     * one loads it then.
+     */
+    fun finishStartupLoadDeferred() {
+        _state.update { cur ->
+            cur.copy(isLoading = false, loadingPaths = emptySet(), revision = cur.revision + 1)
+        }
+    }
+
     /** Signals that providers or plugins changed (install, uninstall, Stremio/IPTV sync, clone) so selector recomposes. */
     fun onPluginsChanged() {
         _state.update { cur -> cur.copy(revision = cur.revision + 1) }
-        if (PluginManager.loadedOnlinePlugins) {
+        if (PluginManager.loadedOnlinePlugins || PluginManager.deferredStartupLoad) {
             persistCatalogAsync()
         }
     }

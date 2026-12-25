@@ -176,6 +176,8 @@ class DownloadQueueService : Service() {
             // Early return, to prevent waiting for plugins in safe mode
             if (lastError != null) return@ioSafe
 
+            // Lazy startup: resuming downloads needs the extensions, so load the deferred ones now
+            runCatching { PluginManager.ensureAllPluginsLoaded(context) }
             // Try to ensure all plugins are loaded before starting the downloader.
             // To prevent infinite stalls we use a timeout of 15 seconds, it is judged as long enough
             val timeout = 15.seconds

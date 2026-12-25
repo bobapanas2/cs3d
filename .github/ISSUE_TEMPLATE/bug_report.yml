@@ -63,7 +63,7 @@ body:
     attributes:
       label: Checklist
       options:
-        - label: I am running the latest release from [Releases](https://github.com/lelouchcodes11/cs3d/releases).
+        - label: I am running the latest release from [Releases](https://github.com/bobapanas2/cs3d/releases).
           required: true
         - label: This issue is with the Windows desktop app itself (or an extension that works on Android CloudStream but fails on Windows), **not** a dead third-party website.
           required: true
