@@ -656,6 +656,136 @@ class SharedPreferencesImplTest {
     }
 }
 
+
+/** Secrets of the app's own stores are encrypted at rest; everything else is untouched */
+class SharedPreferencesSecretsTest {
+    private fun folder(): File = java.nio.file.Files.createTempDirectory("prefs-secrets").toFile().also { it.deleteOnExit() }
+
+    private fun diskText(dir: File): String =
+        dir.walkTopDown().filter { it.isFile && it.name != "secrets.key" }
+            .joinToString("\n") { String(it.readBytes(), Charsets.UTF_8) }
+
+    @Test
+    fun sensitiveValuesAreEncryptedOnDiskAndReadBack() {
+        val dir = folder()
+        val file = File(File(dir, "shared_prefs_host"), "rebuild_preference.xml")
+        val prefs = SharedPreferencesImpl(file)
+        prefs.edit()
+            .putString("auth_tokens/anilist/0", "[{\"accessToken\":\"plain-token-value\"}]")
+            .putString("sign_in_clients/SIMKL_SECRET", "\"plain-client-secret\"")
+            .putString("desktop_iptv_playlists", "[{\"pass\":\"plain-iptv-pass\"}]")
+            .putString("ordinary_setting", "plain-ordinary")
+            .commit()
+        SharedPreferencesImpl.flushAll()
+        val disk = diskText(dir)
+        assertFalse(disk.contains("plain-token-value"), "token must not be plaintext on disk")
+        assertFalse(disk.contains("plain-client-secret"), "client secret must not be plaintext on disk")
+        assertFalse(disk.contains("plain-iptv-pass"), "IPTV password must not be plaintext on disk")
+        assertTrue(disk.contains("plain-ordinary"), "ordinary values stay as they are")
+        assertFalse(prefs.all["auth_tokens/anilist/0"].toString().contains("plain-token-value"))
+        val reader = SharedPreferencesImpl(file)
+        assertEquals("[{\"accessToken\":\"plain-token-value\"}]", reader.getString("auth_tokens/anilist/0", null))
+        assertEquals("\"plain-client-secret\"", reader.getString("sign_in_clients/SIMKL_SECRET", null))
+        assertEquals("plain-ordinary", reader.getString("ordinary_setting", null))
+    }
+
+    @Test
+    fun legacyPlaintextSecretsAreMigratedOnLoad() {
+        val dir = folder()
+        val hostDir = File(dir, "shared_prefs_host").also { it.mkdirs() }
+        val file = File(hostDir, "rebuild_preference.xml")
+        file.writeText(
+            "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n" +
+                "    <string name=\"auth_tokens/mal/0\">legacy-plain-token</string>\n" +
+                "    <string name=\"ordinary_setting\">keep-me</string>\n</map>\n",
+        )
+        val prefs = SharedPreferencesImpl(file)
+        assertEquals("legacy-plain-token", prefs.getString("auth_tokens/mal/0", null))
+        repeat(50) {
+            if (!diskText(dir).contains("legacy-plain-token")) return@repeat
+            Thread.sleep(50)
+            SharedPreferencesImpl.flushAll()
+        }
+        assertFalse(diskText(dir).contains("legacy-plain-token"), "migrated secret must leave the disk files")
+        assertEquals("legacy-plain-token", SharedPreferencesImpl(file).getString("auth_tokens/mal/0", null))
+        assertEquals("keep-me", prefs.getString("ordinary_setting", null))
+    }
+
+    @Test
+    fun undecryptableSecretReadsAsAbsent() {
+        val dir = folder()
+        val file = File(File(dir, "shared_prefs_host"), "rebuild_preference.xml")
+        val prefs = SharedPreferencesImpl(file)
+        prefs.edit().putString("auth_tokens/simkl/0", "token-before-key-loss").commit()
+        SharedPreferencesImpl.flushAll()
+        val keyFile = dir.walkTopDown().firstOrNull { it.name == "secrets.key" }
+        if (keyFile != null) {
+            keyFile.writeBytes(ByteArray(32) { 7 })
+            val reader = SharedPreferencesImpl(file)
+            assertNull(reader.getString("auth_tokens/simkl/0", null))
+            assertEquals("fallback", reader.getString("auth_tokens/simkl/0", "fallback"))
+        }
+    }
+
+    @Test
+    fun extensionStoresAreNotEncrypted() {
+        val dir = folder()
+        val file = File(File(dir, "shared_prefs"), "some_extension.xml")
+        val prefs = SharedPreferencesImpl(file)
+        prefs.edit().putString("auth_token", "extension-own-token").commit()
+        SharedPreferencesImpl.flushAll()
+        assertTrue(diskText(dir).contains("extension-own-token"))
+        assertEquals("extension-own-token", SharedPreferencesImpl(file).getString("auth_token", null))
+    }
+
+    @Test
+    fun sensitiveStringSetsAreEncryptedOnDiskAndReadBack() {
+        val dir = folder()
+        val file = File(File(dir, "shared_prefs_host"), "rebuild_preference.xml")
+        val prefs = SharedPreferencesImpl(file)
+        prefs.edit()
+            .putStringSet("debrid_tokens", setOf("plain-set-token-a", "plain-set-token-b"))
+            .putStringSet("ordinary_set", setOf("plain-set-ordinary"))
+            .commit()
+        SharedPreferencesImpl.flushAll()
+        val disk = diskText(dir)
+        assertFalse(disk.contains("plain-set-token-a"), "set token must not be plaintext on disk")
+        assertFalse(disk.contains("plain-set-token-b"), "set token must not be plaintext on disk")
+        assertTrue(disk.contains("plain-set-ordinary"), "ordinary set values stay as they are")
+        val reader = SharedPreferencesImpl(file)
+        assertEquals(setOf("plain-set-token-a", "plain-set-token-b"), reader.getStringSet("debrid_tokens", null))
+        assertEquals(setOf("plain-set-ordinary"), reader.getStringSet("ordinary_set", null))
+    }
+
+    @Test
+    fun migrationScrubsPlaintextFromRollingBackupCopies() {
+        val dir = folder()
+        val hostDir = File(dir, "shared_prefs_host").also { it.mkdirs() }
+        val legacyXml = "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n" +
+            "    <string name=\"auth_tokens/kitsu/0\">legacy-backup-token</string>\n" +
+            "    <string name=\"ordinary_setting\">keep-me</string>\n</map>\n"
+        val file = File(hostDir, "rebuild_preference.xml").also { it.writeText(legacyXml) }
+        val backupDir = File(File(dir, "backups"), "prefs-20260101-000000").also { it.mkdirs() }
+        File(backupDir, "rebuild_preference.xml").writeText(legacyXml)
+        val cleanDir = File(File(dir, "backups"), "prefs-20251231-000000").also { it.mkdirs() }
+        val cleanCopy = File(cleanDir, "rebuild_preference.xml")
+        cleanCopy.writeText(
+            "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n" +
+                "    <string name=\"ordinary_setting\">old-history</string>\n</map>\n",
+        )
+        val prefs = SharedPreferencesImpl(file)
+        assertEquals("legacy-backup-token", prefs.getString("auth_tokens/kitsu/0", null))
+        repeat(100) {
+            if (!diskText(dir).contains("legacy-backup-token")) return@repeat
+            Thread.sleep(50)
+            SharedPreferencesImpl.flushAll()
+        }
+        assertFalse(diskText(dir).contains("legacy-backup-token"), "plaintext must leave the store and its backup copies")
+        assertEquals("legacy-backup-token", SharedPreferencesImpl(file).getString("auth_tokens/kitsu/0", null))
+        assertTrue(cleanCopy.readText().contains("old-history"), "a clean backup copy keeps its history")
+    }
+}
+
 /** A sync extension that lists the folder while the app saves must never find the profile missing */
 class SharedPreferencesNeverMissingTest {
     @Test

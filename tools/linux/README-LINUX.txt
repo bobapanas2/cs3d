@@ -3,7 +3,7 @@ Boba Cloudstream Linux (EXPERIMENTAL)
 
 Boba Cloudstream Linux is a public fork of CS3D (lelouchcodes11/cs3d), built on CloudStream,
 GPL-3.0, not an official release. This is an early, untested-on-many-systems build (x86-64).
-The Windows version (Boba Cloudstream Windows) is the main one; expect rough edges here and
+The Windows version (Boba Cloudstream) is the main one; expect rough edges here and
 please report them (Settings > About > Copy diagnostics, then a GitHub issue on the fork).
 
 Start it

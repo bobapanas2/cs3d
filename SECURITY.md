@@ -98,5 +98,5 @@ Updates are installed only when GitHub's SHA-256 for the file matches the downlo
 ## 6. Reporting a Vulnerability
 
 If you discover a security vulnerability in CloudStream for Windows:
-- Please report it via [GitHub Issues](../../issues) on this fork (Boba Cloudstream Windows, bobapanas2/cs3d).
+- Please report it via [GitHub Issues](../../issues) on this fork (Boba Cloudstream, bobapanas2/cs3d).
 - Include the affected version, steps to reproduce, and any relevant logs (`Settings → About → Copy diagnostics`).

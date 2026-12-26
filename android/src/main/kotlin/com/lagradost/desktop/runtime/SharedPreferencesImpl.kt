@@ -110,6 +110,148 @@ class SharedPreferencesImpl(private val file: File) : SharedPreferences {
             "rebuild_preference",
         )
 
+        /**
+         * Secrets of the app itself (sync tokens, sign-in client secrets, Stremio add-on configuration, IPTV logins) are
+         * encrypted before they reach disk, with the same mechanism as the cookie jar (see WebCookies): DPAPI with the
+         * Windows user's key, and on other systems AES-GCM with a random key in an owner-only file next to the store.
+         * Only the app's own stores are covered: an extension's own preference file is left alone, because the sandbox
+         * worker reads those values as they are. The stored value carries [ENCRYPTED_PREFIX]; [getString] decrypts it
+         * transparently, while [getAll] deliberately returns the ciphertext, so a backup or a settings snapshot sent to
+         * the sandbox never carries the plaintext secret. A value that cannot be decrypted (another Windows user, a lost
+         * key file) reads as absent: the account simply looks signed out instead of crashing.
+         */
+        private const val ENCRYPTED_PREFIX = "boba-enc-v1:"
+
+        private val SENSITIVE_KEYS = setOf(
+            "desktop_stremio_addons_v1",
+            "desktop_iptv_playlists",
+            "download_header_cache",
+            "backup_download_header_cache",
+            "biometric_key",
+            "nginx_user",
+        )
+        private val SENSITIVE_KEY_PARTS = listOf(
+            "token", "secret", "password", "passwd", "api_key", "apikey", "credential", "code_verifier", "oauth_payload",
+        )
+
+        /**
+         * True for a key whose value is a secret of the app (see above). Also the backup export/restore filter: such a
+         * key is never exported and a backup can never overwrite it, in plaintext or otherwise.
+         */
+        @JvmStatic
+        fun isSensitivePreferenceKey(key: String): Boolean {
+            val k = key.lowercase(java.util.Locale.ROOT)
+            return k in SENSITIVE_KEYS ||
+                k.startsWith("sign_in_clients/") ||
+                k.startsWith("desktop_stremio_addons_v1") ||
+                SENSITIVE_KEY_PARTS.any { k.contains(it) }
+        }
+
+        /** True for a stored value that is one of these encrypted secrets (bulk readers see the ciphertext) */
+        @JvmStatic
+        fun isEncryptedValue(value: String): Boolean = value.startsWith(ENCRYPTED_PREFIX)
+
+        private val isWindows: Boolean =
+            System.getProperty("os.name").orEmpty().startsWith("Windows", ignoreCase = true)
+
+        private interface SecretCipher {
+            fun encrypt(plain: ByteArray): ByteArray
+            fun decrypt(ciphertext: ByteArray): ByteArray
+        }
+
+        private object WindowsDpapiCipher : SecretCipher {
+            override fun encrypt(plain: ByteArray): ByteArray =
+                com.sun.jna.platform.win32.Crypt32Util.cryptProtectData(plain)
+
+            override fun decrypt(ciphertext: ByteArray): ByteArray =
+                com.sun.jna.platform.win32.Crypt32Util.cryptUnprotectData(ciphertext)
+        }
+
+        /** Non-Windows fallback, mirroring the cookie jar: AES-256-GCM, key in an owner-only file. */
+        private class AesGcmSecretCipher(private val keyFileProvider: () -> File) : SecretCipher {
+            private val random = java.security.SecureRandom()
+            private val keyLock = Any()
+
+            companion object {
+                private val PREFIX = byteArrayOf('B'.code.toByte(), 'B'.code.toByte(), 'S'.code.toByte(), 'K'.code.toByte(), 1)
+                private const val KEY_BYTES = 32
+                private const val IV_BYTES = 12
+                private const val TAG_BITS = 128
+                private const val TRANSFORMATION = "AES/GCM/NoPadding"
+            }
+
+            private fun readKey(kf: File): javax.crypto.spec.SecretKeySpec? {
+                if (!kf.isFile) return null
+                val bytes = kf.readBytes()
+                if (bytes.size != KEY_BYTES) return null
+                applyOwnerOnlyPermissions(kf.toPath())
+                return javax.crypto.spec.SecretKeySpec(bytes, "AES")
+            }
+
+            private fun loadKey(createIfMissing: Boolean): javax.crypto.spec.SecretKeySpec = synchronized(keyLock) {
+                val kf = keyFileProvider()
+                readKey(kf)?.let { return it }
+                if (!createIfMissing) error("Secret key file missing")
+                val raw = ByteArray(KEY_BYTES).also { random.nextBytes(it) }
+                kf.parentFile?.mkdirs()
+                // create-new, so two windows starting together cannot overwrite each other's key and orphan the
+                // values the other one just encrypted; the loser reads the winner's key instead
+                val created = runCatching {
+                    val perms = java.nio.file.attribute.PosixFilePermissions.fromString("rw-------")
+                    java.nio.file.Files.createFile(
+                        kf.toPath(),
+                        java.nio.file.attribute.PosixFilePermissions.asFileAttribute(perms),
+                    )
+                    true
+                }.getOrElse { e ->
+                    if (e is java.nio.file.FileAlreadyExistsException) false else throw e
+                }
+                if (!created) {
+                    repeat(20) {
+                        readKey(kf)?.let { return it }
+                        Thread.sleep(25)
+                    }
+                    error("Secret key file unreadable")
+                }
+                java.nio.file.Files.write(kf.toPath(), raw)
+                applyOwnerOnlyPermissions(kf.toPath())
+                javax.crypto.spec.SecretKeySpec(raw, "AES")
+            }
+
+            private fun applyOwnerOnlyPermissions(path: java.nio.file.Path) {
+                runCatching {
+                    java.nio.file.Files.setPosixFilePermissions(
+                        path,
+                        java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"),
+                    )
+                }
+            }
+
+            override fun encrypt(plain: ByteArray): ByteArray {
+                val key = loadKey(createIfMissing = true)
+                val iv = ByteArray(IV_BYTES).also { random.nextBytes(it) }
+                val cipher = javax.crypto.Cipher.getInstance(TRANSFORMATION)
+                cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, key, javax.crypto.spec.GCMParameterSpec(TAG_BITS, iv))
+                val encrypted = cipher.doFinal(plain)
+                val out = ByteArray(PREFIX.size + iv.size + encrypted.size)
+                System.arraycopy(PREFIX, 0, out, 0, PREFIX.size)
+                System.arraycopy(iv, 0, out, PREFIX.size, iv.size)
+                System.arraycopy(encrypted, 0, out, PREFIX.size + iv.size, encrypted.size)
+                return out
+            }
+
+            override fun decrypt(ciphertext: ByteArray): ByteArray {
+                val minLen = PREFIX.size + IV_BYTES + (TAG_BITS / 8)
+                require(ciphertext.size >= minLen) { "Encrypted secret truncated" }
+                for (i in PREFIX.indices) require(ciphertext[i] == PREFIX[i]) { "Unsupported encrypted secret header" }
+                val key = loadKey(createIfMissing = false)
+                val iv = ciphertext.copyOfRange(PREFIX.size, PREFIX.size + IV_BYTES)
+                val cipher = javax.crypto.Cipher.getInstance(TRANSFORMATION)
+                cipher.init(javax.crypto.Cipher.DECRYPT_MODE, key, javax.crypto.spec.GCMParameterSpec(TAG_BITS, iv))
+                return cipher.doFinal(ciphertext, PREFIX.size + IV_BYTES, ciphertext.size - PREFIX.size - IV_BYTES)
+            }
+        }
+
         internal const val COMPACT_MAX_BYTES = 64L * 1024L
         internal const val COMPACT_MAX_RECORDS = 200
 
@@ -426,6 +568,118 @@ class SharedPreferencesImpl(private val file: File) : SharedPreferences {
     /** Runs [block] with this preference file's per-file lock held across threads and processes (when the OS lock cannot be had it runs with the in-process lock) */
     private fun <T> exclusive(block: () -> T): T = withFileLock(file, cachedLockKey, block)
 
+    private val isHostStore: Boolean = isHostPreferenceName(file.name)
+    private val secretCipher: SecretCipher by lazy {
+        if (isWindows) WindowsDpapiCipher
+        else AesGcmSecretCipher { File(sidecarDirFor(file), "secrets.key") }
+    }
+    private val decryptWarned = ConcurrentHashMap.newKeySet<String>()
+
+    private fun isSensitive(key: String?): Boolean =
+        isHostStore && key != null && isSensitivePreferenceKey(key)
+
+    /**
+     * The encrypted form to store, or null when encryption failed. A secret is never written in plaintext as a
+     * fallback: the caller keeps the previously stored value (a new secret is simply not saved) instead.
+     */
+    private fun encryptSecret(key: String, plain: String): String? = runCatching {
+        ENCRYPTED_PREFIX + java.util.Base64.getEncoder()
+            .encodeToString(secretCipher.encrypt(plain.toByteArray(Charsets.UTF_8)))
+    }.onFailure {
+        android.util.Log.w("SharedPreferences", "secret $key could not be encrypted and was not stored in plaintext: ${it.message}")
+    }.getOrNull()
+
+    private fun decryptSecret(key: String, stored: String): String? = runCatching {
+        String(
+            secretCipher.decrypt(java.util.Base64.getDecoder().decode(stored.removePrefix(ENCRYPTED_PREFIX))),
+            Charsets.UTF_8,
+        )
+    }.onFailure {
+        if (decryptWarned.add(key)) {
+            android.util.Log.w("SharedPreferences", "secret $key could not be decrypted, treated as absent (sign in again)")
+        }
+    }.getOrNull()
+
+    /**
+     * Encrypts every sensitive value that is still plaintext in memory (written by an older version) and compacts the
+     * store, so the plaintext also leaves the XML file and the journal instead of only being shadowed by a new record.
+     */
+    private val scrubScheduled = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    private fun migratePlaintextSecrets() {
+        if (!isHostStore) return
+        val plain = lock.read {
+            map.entries.filter { (k, v) -> v is String && isSensitive(k) && !v.startsWith(ENCRYPTED_PREFIX) }
+                .map { it.key to it.value as String }
+        }
+        var migrated = 0
+        if (plain.isNotEmpty()) {
+            lock.write {
+                for ((k, v) in plain) {
+                    if (map[k] != v) continue
+                    // encryption failed: the old value stays for now and the next start tries again, rather than
+                    // destroying the account; a new secret is never stored in plaintext (see putString)
+                    val encrypted = encryptSecret(k, v) ?: continue
+                    map[k] = encrypted
+                    pendingPut[k] = encrypted
+                    pendingDel.remove(k)
+                    migrated++
+                }
+            }
+        }
+        if (migrated > 0) {
+            android.util.Log.i("SharedPreferences", "$migrated secret(s) in ${file.name} encrypted at rest")
+        }
+        // once per process: compact so the plaintext leaves the XML and the journal, then scrub the copies an older
+        // version left behind (rolling preference backups, corrupt-file copies) that still hold it in plaintext
+        if (scrubScheduled.compareAndSet(false, true)) {
+            writer.schedule({
+                runCatching {
+                    if (migrated > 0) flushAndCompact()
+                    scrubPlaintextCopies()
+                }
+            }, 0, TimeUnit.MILLISECONDS)
+        } else if (migrated > 0) {
+            writer.schedule({ runCatching { flushAndCompact() } }, 0, TimeUnit.MILLISECONDS)
+        }
+    }
+
+    /** True when a preference XML copy still holds a sensitive value in plaintext (written before encryption) */
+    private fun containsPlaintextSecret(copy: File): Boolean = runCatching {
+        if (!copy.isFile || copy.length() > 64L * 1024L * 1024L) return false
+        val text = String(copy.readBytes(), Charsets.UTF_8)
+        Regex("""name="([^"]+)"[^>]*>([^<]*)<""").findAll(text).any { m ->
+            val value = m.groupValues[2]
+            value.isNotEmpty() && !value.startsWith(ENCRYPTED_PREFIX) && isSensitivePreferenceKey(m.groupValues[1])
+        }
+    }.getOrDefault(false)
+
+    /**
+     * Removes the plaintext an older version left in copies of this store: a rolling backup copy that still holds a
+     * plaintext secret is replaced by the current (encrypted) file, and a corrupt-file copy holding one is deleted.
+     * Copies that are already clean keep their history untouched.
+     */
+    private fun scrubPlaintextCopies() {
+        val parent = file.parentFile ?: return
+        parent.listFiles()?.forEach { f ->
+            if (f.name.startsWith(file.name + ".corrupt-") && containsPlaintextSecret(f)) {
+                if (f.delete()) android.util.Log.i("SharedPreferences", "removed ${f.name}: it held a secret in plaintext")
+            }
+        }
+        val dataDir = if (
+            parent.name.equals(HOST_PREFS_DIR_NAME, ignoreCase = true) ||
+            parent.name.equals("shared_prefs", ignoreCase = true)
+        ) parent.parentFile else parent
+        val backups = dataDir?.let { File(it, "backups") } ?: return
+        backups.listFiles { f -> f.isDirectory && f.name.startsWith("prefs-") }?.forEach { dir ->
+            val copy = File(dir, file.name)
+            if (copy.isFile && file.isFile && containsPlaintextSecret(copy)) {
+                runCatching { file.copyTo(copy, overwrite = true) }
+                    .onSuccess { android.util.Log.i("SharedPreferences", "scrubbed plaintext secret(s) from backup copy ${dir.name}/${file.name}") }
+            }
+        }
+    }
+
     /** True when `<name>.xml` was modified externally after the last WAL was created (checked via WAL base-XML stamp when present, falling back to mtime for legacy WALs) */
     private fun isWalStaleExclusive(): Boolean {
         if (!walFile.isFile) return false
@@ -501,6 +755,8 @@ class SharedPreferencesImpl(private val file: File) : SharedPreferences {
             walRecords = state.records
             loaded = true
         }
+        // values an older version stored in plaintext are encrypted now, before anything reads them
+        migratePlaintextSecrets()
     }
 
     /** A `.bak` is what older versions left when they were stopped while writing: it is only worth something when the file itself is gone */
@@ -1068,6 +1324,8 @@ class SharedPreferencesImpl(private val file: File) : SharedPreferences {
             return
         }
         if (changed.isNotEmpty()) externalMutationEpoch.incrementAndGet()
+        // another (older) window may still write secrets in plaintext; encrypt what it just brought in
+        if (changed.isNotEmpty()) migratePlaintextSecrets()
         notifyListeners(changed)
     }
 
@@ -1093,15 +1351,23 @@ class SharedPreferencesImpl(private val file: File) : SharedPreferences {
     /** Return all non-null String values whose keys start with [prefix] in a single read-lock pass. */
     fun stringValuesStartingWith(prefix: String): List<String> {
         ensureLoaded()
-        return lock.read {
-            val out = ArrayList<String>()
+        val raw = lock.read {
+            val out = ArrayList<Pair<String, String>>()
             for ((k, v) in map) {
-                if (k.startsWith(prefix) && v is String) out.add(v)
+                if (k.startsWith(prefix) && v is String) out.add(k to v)
             }
             out
         }
+        // like getString: encrypted secrets come back decrypted, undecryptable ones are left out
+        return raw.mapNotNull { (k, v) ->
+            if (isHostStore && v.startsWith(ENCRYPTED_PREFIX)) decryptSecret(k, v) else v
+        }
     }
 
+    /**
+     * Every value as stored: sensitive values of the app's own stores stay encrypted here, so bulk readers (backup
+     * export, the sandbox settings snapshot) never receive a plaintext secret. Use [getString] for the real value.
+     */
     override fun getAll(): Map<String, *> {
         ensureLoaded()
         return lock.read { HashMap(map) }
@@ -1109,13 +1375,24 @@ class SharedPreferencesImpl(private val file: File) : SharedPreferences {
 
     override fun getString(key: String?, defValue: String?): String? {
         ensureLoaded()
-        return lock.read { (map[key] as? String) ?: defValue }
+        val raw = lock.read { map[key] as? String } ?: return defValue
+        if (isHostStore && key != null && raw.startsWith(ENCRYPTED_PREFIX)) {
+            // undecryptable (another user, lost key): absent, never a crash loop; the account looks signed out
+            return decryptSecret(key, raw) ?: defValue
+        }
+        if (isSensitive(key)) migratePlaintextSecrets()
+        return raw
     }
 
     @Suppress("UNCHECKED_CAST")
     override fun getStringSet(key: String?, defValues: Set<String>?): Set<String>? {
         ensureLoaded()
-        return lock.read { (map[key] as? Set<String>)?.let { HashSet(it) } ?: defValues }
+        val raw = lock.read { (map[key] as? Set<String>)?.let { HashSet(it) } } ?: return defValues
+        if (!isHostStore || key == null) return raw
+        // like getString: encrypted elements come back decrypted, undecryptable ones are left out
+        return raw.mapNotNullTo(HashSet()) { v ->
+            if (v.startsWith(ENCRYPTED_PREFIX)) decryptSecret(key, v) else v
+        }
     }
 
     private inline fun <reified T> typed(key: String?, def: T): T {
@@ -1164,11 +1441,40 @@ class SharedPreferencesImpl(private val file: File) : SharedPreferences {
         private var clear = false
 
         override fun putString(key: String, value: String?): SharedPreferences.Editor = synchronized(this) {
-            modified[key] = value; removed.remove(key); this
+            // secrets of the app's own stores are encrypted before they are kept or written; a value that already
+            // carries the marker is stored as it is, never twice. If encryption fails the secret is not stored at
+            // all (the previously stored value stays) rather than written in plaintext.
+            if (value != null && isSensitive(key) && !value.startsWith(ENCRYPTED_PREFIX)) {
+                val encrypted = encryptSecret(key, value)
+                if (encrypted != null) {
+                    modified[key] = encrypted
+                    removed.remove(key)
+                }
+            } else {
+                modified[key] = value
+                removed.remove(key)
+            }
+            this
         }
 
         override fun putStringSet(key: String, values: Set<String>?): SharedPreferences.Editor = synchronized(this) {
-            modified[key] = values?.let { HashSet(it) }; removed.remove(key); this
+            if (values != null && isSensitive(key)) {
+                val encrypted = HashSet<String>()
+                var failed = false
+                for (v in values) {
+                    if (v.startsWith(ENCRYPTED_PREFIX)) encrypted.add(v)
+                    else encryptSecret(key, v)?.let { encrypted.add(it) } ?: run { failed = true }
+                }
+                // same rule as putString: never a plaintext secret on disk
+                if (!failed) {
+                    modified[key] = encrypted
+                    removed.remove(key)
+                }
+            } else {
+                modified[key] = values?.let { HashSet(it) }
+                removed.remove(key)
+            }
+            this
         }
 
         override fun putInt(key: String, value: Int): SharedPreferences.Editor = synchronized(this) {

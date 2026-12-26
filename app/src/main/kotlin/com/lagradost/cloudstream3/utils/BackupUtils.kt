@@ -120,10 +120,8 @@ object BackupUtils {
         DOWNLOAD_EPISODE_CACHE_BACKUP,
         DOWNLOAD_EPISODE_CACHE,
 
-        // Download headers are unintuitively used in the resume watching system.
-        // We can therefore not prune download headers in backups.
-        // DOWNLOAD_HEADER_CACHE_BACKUP,
-        // DOWNLOAD_HEADER_CACHE,
+        // Download headers can carry cookies, so they are secrets: isTransferable excludes them below like every
+        // other secret key. Resume-watching positions themselves are separate keys and still travel.
 
 
         // This may overwrite valid local data with invalid data
@@ -158,10 +156,16 @@ object BackupUtils {
         "desktop_extension_sandbox",
     )
 
-    /** false if key should not be contained in backup */
+    /**
+     * false if key should not be contained in backup. The same check gates restore, so a backup can neither carry a
+     * secret out (sync tokens, sign-in client secrets and keys, Stremio add-on configuration with debrid keys, IPTV
+     * logins, OAuth payloads) nor overwrite the one stored here, in plaintext or otherwise: after a restore on a new
+     * machine the accounts simply sign in again.
+     */
     internal fun String.isTransferable(): Boolean {
         return !nonTransferableKeys.any { this.contains(it) } &&
-            !nonTransferablePrefixes.any { this.startsWith(it) }
+            !nonTransferablePrefixes.any { this.startsWith(it) } &&
+            !SharedPreferencesImpl.isSensitivePreferenceKey(this)
     }
 
     private var restoreFileSelector: ActivityResultLauncher<Array<String>>? = null

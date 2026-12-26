@@ -37,13 +37,16 @@ class OpenSubtitlesApi : SubtitleAPI() {
     override val createAccountUrl = "https://www.opensubtitles.com/en/users/sign_up"
 
     companion object {
-        const val API_KEY = "uyBLgFD17MgrYmA0gSXoKllMJBelOYj2"
+        /** The user's own OpenSubtitles API key (Sign-in keys); this build carries none, and none from upstream */
+        val API_KEY: String get() = com.lagradost.cloudstream3.syncproviders.ApiKeys.openSubtitles
         const val HOST = "https://api.opensubtitles.com/api/v1"
         const val TAG = "OPENSUBS"
         const val COOLDOWN_DURATION: Long = 1000L * 30L // CoolDown if 429 error code in ms
         var currentCoolDown: Long = 0L
         const val userAgent = "Cloudstream3 v0.2"
-        val headers = mapOf("user-agent" to userAgent, "Api-Key" to API_KEY)
+        val headers: Map<String, String>
+            get() = if (API_KEY.isBlank()) mapOf("user-agent" to userAgent)
+            else mapOf("user-agent" to userAgent, "Api-Key" to API_KEY)
 
         /** The token and the reason (in OpenSubtitles' words) of a login answer, whatever its shape */
         internal fun readLoginAnswer(text: String): Pair<String?, String?> {
@@ -106,6 +109,7 @@ class OpenSubtitlesApi : SubtitleAPI() {
         val username = form.username?.trim().orEmpty()
         val password = form.password.orEmpty()
         if (username.isEmpty() || password.isEmpty()) throw ErrorLoadingException("Enter your OpenSubtitles user name and password.")
+        if (API_KEY.isBlank()) throw ErrorLoadingException("OpenSubtitles sign-in needs your own free API key: add one in Settings > Accounts & security > Sign-in keys. Subtitle search still works without an account.")
 
         val answer = app.post(
             url = "$HOST/login",
@@ -143,7 +147,7 @@ class OpenSubtitlesApi : SubtitleAPI() {
     ): List<AbstractSubtitleEntities.SubtitleEntity>? {
         // www.opensubtitles.com is blocked at the ISP in some countries (a court-order page in India, for the search as well as for files):
         // the older anonymous interface then answers the search
-        if (!canDoRequest() || OpenSubtitlesLegacy.comLooksBlocked()) return legacySearch(query)
+        if (API_KEY.isBlank() || !canDoRequest() || OpenSubtitlesLegacy.comLooksBlocked()) return legacySearch(query)
         val langOpenSubTag = fromCodeToOpenSubtitlesTag(query.lang) ?: query.lang ?: ""
 
         // an id that is not a number ("", "tt123/") threw here and the whole search failed, the older interface was not asked either
@@ -264,7 +268,7 @@ class OpenSubtitlesApi : SubtitleAPI() {
         auth : AuthData?,
         subtitle: AbstractSubtitleEntities.SubtitleEntity
     ): String? {
-        if (auth == null) return null
+        if (auth == null || API_KEY.isBlank()) return null
         throwIfCantDoRequest()
 
         val req = app.post(

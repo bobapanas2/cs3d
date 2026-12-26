@@ -967,13 +967,21 @@ object IsolatedHost {
 
     private val appStoreKey = Regex("^(\\d+/|data_store_helper|BACKUP_|download|auth_|subs_|seen_providers|result_|mal_|anilist_|simkl_|kitsu_|oauth)|token|secret|password|passwd|credential|cookie|session|account|\\bpin\\b", RegexOption.IGNORE_CASE)
 
-    private fun typed(values: Map<String, *>, keep: (String) -> Boolean): JsonNode {
+    private fun typed(prefs: android.content.SharedPreferences, keep: (String) -> Boolean): JsonNode {
         val node = mapper.createObjectNode()
-        for ((key, value) in values) {
+        for ((key, value) in prefs.all) {
             if (!keep(key)) continue
             val entry = mapper.createObjectNode()
             when (value) {
-                is String -> entry.put("t", "s").put("v", value)
+                // a kept value that is stored encrypted is an extension's own registered key (the app's secrets are
+                // filtered out by keep() above, before this): the sandbox gets its real value, as it did before
+                // encryption at rest, instead of ciphertext it cannot read. Undecryptable reads as absent.
+                is String -> {
+                    val plain = if (com.lagradost.desktop.runtime.SharedPreferencesImpl.isEncryptedValue(value)) {
+                        prefs.getString(key, null) ?: continue
+                    } else value
+                    entry.put("t", "s").put("v", plain)
+                }
                 is Int -> entry.put("t", "i").put("v", value)
                 is Long -> entry.put("t", "l").put("v", value)
                 is Float -> entry.put("t", "f").put("v", value)
@@ -981,7 +989,10 @@ object IsolatedHost {
                 is Set<*> -> {
                     entry.put("t", "set")
                     val arr = entry.putArray("v")
-                    for (item in value) arr.add(item.toString())
+                    val items = if (value.any { it is String && com.lagradost.desktop.runtime.SharedPreferencesImpl.isEncryptedValue(it) }) {
+                        prefs.getStringSet(key, null).orEmpty()
+                    } else value
+                    for (item in items) arr.add(item.toString())
                 }
                 else -> continue
             }
@@ -1001,17 +1012,17 @@ object IsolatedHost {
         val defaultKeys = ExtensionKeyRegistry.registeredKeys(defaultStore)
         val storeKeys = ExtensionKeyRegistry.registeredKeys(ExtensionKeyRegistry.DATA_STORE)
         val root = mapper.createObjectNode()
-        root.set<JsonNode>("default", typed(androidx.preference.PreferenceManager.getDefaultSharedPreferences(ctx).all) {
+        root.set<JsonNode>("default", typed(androidx.preference.PreferenceManager.getDefaultSharedPreferences(ctx)) {
             (it in defaultKeys && !ExtensionKeyRegistry.isAppReserved(it)) || (!it.startsWith("desktop_", ignoreCase = true) && !sensitive.containsMatchIn(it))
         })
-        root.set<JsonNode>("store", typed(ctx.getSharedPreferences("rebuild_preference", 0).all) {
+        root.set<JsonNode>("store", typed(ctx.getSharedPreferences("rebuild_preference", 0)) {
             !ExtensionKeyRegistry.isAppReserved(it) && (it in storeKeys || !appStoreKey.containsMatchIn(it))
         })
         val files = mapper.createObjectNode()
         AndroidRuntime.sharedPrefsDir().listFiles { f -> f.isFile && f.name.endsWith(".xml", ignoreCase = true) }?.forEach { f ->
             val name = f.name.dropLast(4)
             if (!com.lagradost.desktop.runtime.SharedPreferencesImpl.isHostPreferenceName(name) && preferenceFileName.matches(name)) {
-                files.set<JsonNode>(name, typed(ctx.getSharedPreferences(name, 0).all) { true })
+                files.set<JsonNode>(name, typed(ctx.getSharedPreferences(name, 0)) { true })
             }
         }
         root.set<JsonNode>("files", files)

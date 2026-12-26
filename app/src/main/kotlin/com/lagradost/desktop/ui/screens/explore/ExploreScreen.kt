@@ -125,8 +125,9 @@ class ExploreFilters {
 internal fun LazyListScope.exploreSections(f: ExploreFilters, rows: List<ExploreRow>, cardWidth: Dp, compactPage: CompactPage?) {
     item(key = "explore-title", contentType = "explore-title") {
         Column(Modifier.padding(horizontal = gutter).padding(bottom = 16.dp)) {
-            if (!Tmdb.enabled) {
-                FText("TMDB is switched off (Settings > Appearance > Title information): most film and series lists are empty",
+            if (!Tmdb.enabled || !Tmdb.hasKey) {
+                FText(if (!Tmdb.enabled) "TMDB is switched off (Settings > Appearance > Title information): most film and series lists are empty"
+                    else "TMDB needs your own free API key (Settings > Accounts & security > Sign-in keys): most film and series lists are empty until one is added",
                     Modifier.padding(bottom = 8.dp), style = Fluent.type.caption, color = Fluent.colors.textSecondary)
             }
             val kindLabels = remember { ExploreKind.entries.map { it.label } }

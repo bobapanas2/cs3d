@@ -202,7 +202,7 @@ object UpdateCheck {
         }
     }
 
-    /** Whether [dir] is where the MSI put the program: its default folder, or the folder a registered Boba Cloudstream Windows product points into */
+    /** Whether [dir] is where the MSI put the program: its default folder, or the folder a registered Boba Cloudstream product points into */
     private fun installedByMsi(dir: File): Boolean {
         val here = runCatching { dir.canonicalFile }.getOrNull() ?: return false
         fun same(x: String?): Boolean {
@@ -210,7 +210,7 @@ object UpdateCheck {
             return runCatching { File(text).canonicalFile == here }.getOrDefault(false)
         }
         val local = System.getenv("LOCALAPPDATA")
-        if (local != null && same(local + "\\Boba Cloudstream Windows")) return true
+        if (local != null && (same(local + "\\Boba Cloudstream") || same(local + "\\Boba Cloudstream Windows"))) return true // second: name before the 26 Dec rename
         return runCatching {
             val root = com.sun.jna.platform.win32.WinReg.HKEY_CURRENT_USER
             val base = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall"
@@ -218,7 +218,7 @@ object UpdateCheck {
                 val path = base + "\\" + key
                 val name = runCatching { com.sun.jna.platform.win32.Advapi32Util.registryGetStringValue(root, path, "DisplayName") }.getOrNull()
                 val windowsInstaller = runCatching { com.sun.jna.platform.win32.Advapi32Util.registryGetIntValue(root, path, "WindowsInstaller") }.getOrNull() == 1
-                if (!windowsInstaller || name == null || !name.equals("Boba Cloudstream Windows", ignoreCase = true)) {
+                if (!windowsInstaller || name == null || !(name.equals("Boba Cloudstream", ignoreCase = true) || name.equals("Boba Cloudstream Windows", ignoreCase = true))) {
                     false
                 } else {
                     val location = runCatching { com.sun.jna.platform.win32.Advapi32Util.registryGetStringValue(root, path, "InstallLocation") }.getOrNull()

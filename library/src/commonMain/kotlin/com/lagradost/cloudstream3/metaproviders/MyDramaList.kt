@@ -1,7 +1,7 @@
 package com.lagradost.cloudstream3.metaproviders
 
+import com.lagradost.cloudstream3.ErrorLoadingException
 import com.fasterxml.jackson.annotation.JsonProperty
-import com.lagradost.api.BuildConfig
 import com.lagradost.cloudstream3.APIHolder.unixTimeMS
 import com.lagradost.cloudstream3.Actor
 import com.lagradost.cloudstream3.ActorData
@@ -48,7 +48,8 @@ abstract class MyDramaListAPI : MainAPI() {
 
     companion object {
         const val TAG = "MyDramaList"
-        val API_KEY: String = BuildConfig.MDL_API_KEY
+        /** No key is built in, and none is carried over from upstream; a subclass may set its own before use */
+        var API_KEY: String = ""
         const val API_HOST = "https://api.mydramalist.com/v1"
         const val SITE_HOST = "https://mydramalist.com"
         private val headerInterceptor = MyDramaListInterceptor()
@@ -57,6 +58,7 @@ abstract class MyDramaListAPI : MainAPI() {
     /** Automatically adds required api headers */
     private class MyDramaListInterceptor : Interceptor {
         override fun intercept(chain: Interceptor.Chain): Response {
+            if (API_KEY.isBlank()) throw ErrorLoadingException("MyDramaList needs an API key: this build has none built in, and no request was made.")
             return chain.proceed(
                 chain.request().newBuilder()
                     .removeHeader("user-agent")

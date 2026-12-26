@@ -256,7 +256,7 @@ internal fun aboutGroups(): List<SettingGroup> {
             block(AppInfo.productName, "Version ${AppInfo.version}", "version build github source code releases bug report license credits upstream fork boba cs3d") { AboutHero() }
             // the Updates page lives here now (it was a page of its own in the list)
             link("Updates", "Check for a new version, choose Stable or Beta, see what's new", "update upgrade new version release channel beta stable") { SettingsNav.page = "updates" }
-            link("The CS3D project", "Boba Cloudstream Windows is a public fork of CS3D (CloudStream for Windows), kept with its original credits. Not an official CS3D release.", "upstream credits fork") { DesktopPlatform.openExternalBrowser(AppInfo.UPSTREAM_REPO_URL) }
+            link("The CS3D project", "Boba Cloudstream is a public fork of CS3D (CloudStream for Windows), kept with its original credits. Not an official CS3D release.", "upstream credits fork") { DesktopPlatform.openExternalBrowser(AppInfo.UPSTREAM_REPO_URL) }
             link("The CloudStream project", "This app is built on the engine of CloudStream, an open source (GPL-3.0) video app for Android.", "upstream credits") { DesktopPlatform.openExternalBrowser("https://github.com/recloudstream/cloudstream") }
             link("Animated profile pictures", "Drawn characters and creatures that blink and float, plus short scene clips.", "avatar character anime credits") { DesktopPlatform.openExternalBrowser(AppInfo.REPO_URL) }
             block("Legal notice", null, "disclaimer copyright") { PreferenceCard(Preference.PreferenceItem.InfoPreference(title = stringResource(R.string.legal_notice_text))) }

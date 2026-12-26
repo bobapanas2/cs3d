@@ -68,8 +68,17 @@ class TmdbPersonInfo(
  * This product uses the TMDB API but is not endorsed or certified by TMDB. Answers are kept for six hours.
  */
 object Tmdb {
-    /** A free key for the app; -Dcloudstream.tmdbkey=<key> uses another one */
-    private val key: String = System.getProperty("cloudstream.tmdbkey") ?: "167005118451cfe63da18e461dacd1d1"
+    /**
+     * The user's own TMDB API key (Settings > Accounts & security > Sign-in keys), or one given for development with
+     * -Dcloudstream.tmdbkey=<key>. This build carries no key of its own and none from upstream; without one TMDB
+     * extras stay off and no request is made.
+     */
+    val apiKey: String
+        get() = com.lagradost.cloudstream3.syncproviders.ApiKeys.tmdb
+            .ifBlank { System.getProperty("cloudstream.tmdbkey")?.trim().orEmpty() }
+
+    /** True when a key is present, so TMDB extras can work at all */
+    val hasKey: Boolean get() = apiKey.isNotBlank()
     private const val BASE = "https://api.themoviedb.org/3"
     private const val IMG = "https://image.tmdb.org/t/p/"
     private const val TTL_MS = 6 * 3_600_000L
@@ -94,7 +103,7 @@ object Tmdb {
     /** The viewer's country, which decides the streaming services, age ratings and the Local lists shown (Settings > Appearance > Title information can name another) */
     val region: String get() = com.lagradost.desktop.ui.fluent.Appearance.tmdbRegion.ifBlank { systemRegion }
 
-    /** Settings > Appearance > Title information: when off no request is made and every call comes back empty */
+    /** Settings > Appearance > Title information: when off (or without a key) no request is made and every call comes back empty */
     val enabled: Boolean get() = com.lagradost.desktop.ui.fluent.Appearance.tmdbEnabled
 
     /** Countries offered in Settings (TMDB has streaming data for all of them) */
@@ -236,6 +245,8 @@ object Tmdb {
 
     suspend fun json(path: String, vararg params: Pair<String, String>): JSONObject? {
         if (!enabled) return null
+        val key = apiKey
+        if (key.isBlank()) return null
         val query = (listOf("api_key" to key, "language" to "en-US") + params).joinToString("&") { (k, v) -> k + "=" + URLEncoder.encode(v, "UTF-8") }
         val url = "$BASE$path?$query"
         synchronized(cache) { cache[url] }?.let { (at, j) -> if (System.currentTimeMillis() - at < TTL_MS) return j }

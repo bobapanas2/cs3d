@@ -198,4 +198,74 @@ class BackupUtilsTest {
         assertEquals("exported-value", backup.settings.string?.get("test_backup_transferable_string"))
         assertEquals(8098, backup.settings.int?.get("desktop_torrent_port"))
     }
+
+    @Test
+    fun secretsAreNeitherExportedNorRestored() {
+        val ctx = AndroidRuntime.context
+        val store = ctx.getSharedPreferences("rebuild_preference", 0)
+        val secretKeys = listOf(
+            "auth_tokens/anilist/0",
+            "sign_in_clients/SIMKL_SECRET",
+            "sign_in_clients/TMDB_KEY",
+            "oauth_payload/simkl",
+            "mal_oauth_code_verifier",
+        )
+        val defaultSecretKeys = listOf("desktop_stremio_addons_v1", "desktop_iptv_playlists")
+        try {
+            val storeEdit = store.edit()
+            for (key in secretKeys) storeEdit.putString(key, "current-secret-value")
+            storeEdit.putString("test_backup_transferable_string", "exported-value").apply()
+            val defaultEdit = defaultPrefs().edit()
+            for (key in defaultSecretKeys) defaultEdit.putString(key, "current-secret-value")
+            defaultEdit.apply()
+            SharedPreferencesImpl.flushAll()
+
+            val backup = BackupUtils.getBackup(ctx)
+            val exportedKeys = buildSet {
+                for (vars in listOf(backup.datastore, backup.settings)) {
+                    vars.bool?.keys?.let(::addAll)
+                    vars.int?.keys?.let(::addAll)
+                    vars.string?.keys?.let(::addAll)
+                    vars.float?.keys?.let(::addAll)
+                    vars.long?.keys?.let(::addAll)
+                    vars.stringSet?.keys?.let(::addAll)
+                }
+            }
+            for (key in secretKeys + defaultSecretKeys) {
+                assertFalse(key in exportedKeys, "Secret $key must not be exported in backup")
+            }
+            assertEquals("exported-value", backup.datastore.string?.get("test_backup_transferable_string"))
+
+            // a backup that still carries secrets in plaintext (made by an older version, or by hand) must not
+            // overwrite the ones stored here
+            val hostile = BackupUtils.BackupFile(
+                datastore = BackupUtils.BackupVars(
+                    bool = null, int = null, float = null, long = null, stringSet = null,
+                    string = secretKeys.associateWith { "backup-plaintext-secret" } +
+                        ("test_backup_transferable_string" to "restored-value"),
+                ),
+                settings = BackupUtils.BackupVars(
+                    bool = null, int = null, float = null, long = null, stringSet = null,
+                    string = defaultSecretKeys.associateWith { "backup-plaintext-secret" },
+                ),
+            )
+            BackupUtils.restore(ctx, hostile, restoreSettings = true, restoreDataStore = true)
+            SharedPreferencesImpl.flushAll()
+            for (key in secretKeys) {
+                assertEquals("current-secret-value", store.getString(key, null), "Restore must not overwrite $key")
+            }
+            for (key in defaultSecretKeys) {
+                assertEquals("current-secret-value", defaultPrefs().getString(key, null), "Restore must not overwrite $key")
+            }
+            assertEquals("restored-value", store.getString("test_backup_transferable_string", null))
+        } finally {
+            val storeEdit = store.edit()
+            for (key in secretKeys + "test_backup_transferable_string") storeEdit.remove(key)
+            storeEdit.apply()
+            val defaultEdit = defaultPrefs().edit()
+            for (key in defaultSecretKeys) defaultEdit.remove(key)
+            defaultEdit.apply()
+            SharedPreferencesImpl.flushAll()
+        }
+    }
 }

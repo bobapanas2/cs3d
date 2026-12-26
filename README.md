@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="app/src/main/icons/icon.png" width="96" height="96" alt="Boba Cloudstream Windows icon">
+  <img src="app/src/main/icons/icon.png" width="96" height="96" alt="Boba Cloudstream icon">
 </p>
 
-<h1 align="center">Boba Cloudstream Windows</h1>
+<h1 align="center">Boba Cloudstream</h1>
 
 <p align="center">Movies, series, anime and live TV in a native Windows 10 & 11 desktop app.<br>
 Runs your CloudStream extensions on the desktop, with a real <code>mpv</code> player and a sandbox around every extension.</p>
@@ -17,7 +17,7 @@ Runs your CloudStream extensions on the desktop, with a real <code>mpv</code> pl
 </p>
 
 > [!IMPORTANT]
-> **Boba Cloudstream Windows** adalah **fork publik** dari **[CS3D](https://github.com/lelouchcodes11/cs3d)** (CloudStream for Windows), yang dibangun di atas **[CloudStream](https://github.com/recloudstream/cloudstream)**. Fork ini dibuat terbuka untuk menghormati karya pembuat aslinya: kredit CS3D dan CloudStream, lisensi **GPL-3.0**, dan disclaimer TMDB di bawah tetap dipertahankan utuh. Ini **bukan rilis resmi** CS3D maupun CloudStream, dan tidak berafiliasi dengan keduanya. Update aplikasi hanya diambil dari rilis fork ini ([bobapanas2/cs3d](https://github.com/bobapanas2/cs3d)), bukan dari upstream.
+> **Boba Cloudstream** (versi Windows) adalah **fork publik** dari **[CS3D](https://github.com/lelouchcodes11/cs3d)** (CloudStream for Windows), yang dibangun di atas **[CloudStream](https://github.com/recloudstream/cloudstream)**. Fork ini dibuat terbuka untuk menghormati karya pembuat aslinya: kredit CS3D dan CloudStream, lisensi **GPL-3.0**, dan disclaimer TMDB di bawah tetap dipertahankan utuh. Ini **bukan rilis resmi** CS3D maupun CloudStream, dan tidak berafiliasi dengan keduanya. Update aplikasi hanya diambil dari rilis fork ini ([bobapanas2/cs3d](https://github.com/bobapanas2/cs3d)), bukan dari upstream.
 
 > [!NOTE]
 > **A personal project.** I am not a developer. This app was made entirely for my own needs, using vibe coding (building with AI). It is shared as is: expect bugs, glitches and rough edges. Please report issues: I will fix them, but slowly. Pull requests are welcome.
@@ -89,7 +89,7 @@ Windows SmartScreen may warn on first run because the installer is not signed: c
 ## Help
 
 - **Video stutters:** set **Upscaling** to Off in the player menu.
-- **Window flickers or the app is slow:** try **Settings → Performance**, or start **Boba Cloudstream Windows (safe graphics)** from the Start menu.
+- **Window flickers or the app is slow:** try **Settings → Performance**, or start **Boba Cloudstream (safe graphics)** from the Start menu.
 - **A source does not play:** turn off your VPN or Cloudflare WARP, or use **Reload sources** in the player.
 - **Report a bug:** open an [issue](../../issues/new/choose) with **Settings → About → Copy diagnostics**.
 
@@ -107,7 +107,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and [CHANGELOG.md](CHANGELOG.md).
 
 ## Credits
 
-- **[CS3D](https://github.com/lelouchcodes11/cs3d)** (GPL-3.0) by lelouchcodes11: the desktop app this fork is based on. Boba Cloudstream Windows adds its own name, icon and installer identity on top; the original credits below are kept as they were.
+- **[CS3D](https://github.com/lelouchcodes11/cs3d)** (GPL-3.0) by lelouchcodes11: the desktop app this fork is based on. Boba Cloudstream adds its own name, icon and installer identity on top; the original credits below are kept as they were.
 - **[CloudStream](https://github.com/recloudstream/cloudstream)** (GPL-3.0): the engine and extension format this app is built on. This is an independent desktop port, not an official release.
 - **[CS3 Desktop Client](https://github.com/errorcode26/CS3-desktop-client-unofficial)** by errorcode26: UI ideas.
 - Built with [mpv](https://mpv.io), [FFmpeg](https://ffmpeg.org), [Compose Multiplatform](https://github.com/JetBrains/compose-multiplatform), [Anime4K](https://github.com/bloc97/Anime4K), [TorrServer](https://github.com/YouROK/TorrServer) and the [Manrope](https://github.com/sharanda/manrope) font. Data from [TMDB](https://www.themoviedb.org), [AniList](https://anilist.co), [MyAnimeList](https://myanimelist.net), [Simkl](https://simkl.com), [OpenSubtitles](https://www.opensubtitles.com) and [SubDL](https://subdl.com). This product uses the TMDB API but is not endorsed or certified by TMDB.

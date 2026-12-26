@@ -3,7 +3,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, boba-cloudstream-windows, boba-sec-secrets]
   workflow_dispatch:
     inputs:
       run_windows:
