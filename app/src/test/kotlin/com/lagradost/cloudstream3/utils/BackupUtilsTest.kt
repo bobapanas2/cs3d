@@ -37,8 +37,8 @@ class BackupUtilsTest {
     )
 
     private val testTransferableKeys = listOf(
-        "test_backup_transferable_bool",
-        "test_backup_transferable_string",
+        "show_hd_key",
+        "app_theme_key",
         "desktop_torrent_port",
     )
 
@@ -87,7 +87,7 @@ class BackupUtilsTest {
                   "desktop_extension_isolation": false,
                   "desktop_sandbox_fallback_in_app": true,
                   "desktop_extension_sandbox": false,
-                  "test_backup_transferable_bool": true
+                  "show_hd_key": true
                 },
                 "_Int": {
                   "desktop_torrent_port": 8099
@@ -96,7 +96,7 @@ class BackupUtilsTest {
                   "desktop_extension_sandbox_trusted": "inert-untrusted-ext",
                   "external_mpv_path_key": "/tmp/inert-mpv-marker",
                   "desktop_torrent_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
-                  "test_backup_transferable_string": "keep-me"
+                  "app_theme_key": "keep-me"
                 },
                 "_Float": null,
                 "_Long": null,
@@ -127,8 +127,8 @@ class BackupUtilsTest {
         assertNull(prefs.getStringSet("desktop_isolation_in_app_v2", null))
 
         // Non-security settings remain transferable
-        assertTrue(prefs.getBoolean("test_backup_transferable_bool", false))
-        assertEquals("keep-me", prefs.getString("test_backup_transferable_string", null))
+        assertTrue(prefs.getBoolean("show_hd_key", false))
+        assertEquals("keep-me", prefs.getString("app_theme_key", null))
         assertEquals(8099, prefs.getInt("desktop_torrent_port", 0))
     }
 
@@ -174,8 +174,8 @@ class BackupUtilsTest {
             .putString("desktop_torrent_sha256", "deadbeef")
             .putStringSet("desktop_isolation_in_app_v2", setOf("moved-ext"))
             .putBoolean("desktop_sandbox_future_policy", true)
-            .putBoolean("test_backup_transferable_bool", true)
-            .putString("test_backup_transferable_string", "exported-value")
+            .putBoolean("show_hd_key", true)
+            .putString("app_theme_key", "exported-value")
             .putInt("desktop_torrent_port", 8098)
             .apply()
         SharedPreferencesImpl.flushAll()
@@ -194,8 +194,126 @@ class BackupUtilsTest {
             assertFalse(key in exportedSettingsKeys, "Security preference $key must not be exported in backup")
         }
 
-        assertEquals(true, backup.settings.bool?.get("test_backup_transferable_bool"))
-        assertEquals("exported-value", backup.settings.string?.get("test_backup_transferable_string"))
+        assertEquals(true, backup.settings.bool?.get("show_hd_key"))
+        assertEquals("exported-value", backup.settings.string?.get("app_theme_key"))
         assertEquals(8098, backup.settings.int?.get("desktop_torrent_port"))
+    }
+
+    @Test
+    fun secretsNeverTravelInBackups() {
+        for (key in listOf(
+            "sign_in_clients/MAL_SECRET",
+            "sign_in_clients/SIMKL_SECRET",
+            "oauth_payload/anilist",
+            "mal_oauth_code_verifier",
+            "auth_tokens/0",
+            "desktop_stremio_addons_v1",
+            "desktop_iptv_playlists",
+            "desktop_torrent_enabled",
+            "desktop_kids_profiles",
+            "some_extension_api_key",
+            "anilist_token",
+        )) {
+            assertFalse(BackupUtils.isTransferable(key, "value"), "$key must not travel in a backup")
+        }
+        assertFalse(BackupUtils.isTransferable("playlist", "https://example.org/get.php?username=u&password=p"))
+        assertFalse(BackupUtils.isTransferable("addon", "https://example.org/config?api_key=abc/manifest.json"))
+        assertFalse(BackupUtils.isTransferable("login", "{\"token\":\"abc\"}"))
+        assertFalse(BackupUtils.isTransferable("server", "https://user:pass@example.org/"))
+        // allowlist: an unknown key stays behind, whoever wrote it
+        assertFalse(BackupUtils.isTransferable("author_filter", "someone"))
+        assertFalse(BackupUtils.isTransferable("some_extension_setting", "value"))
+        assertFalse(BackupUtils.isTransferable("PREBUILT_REPOSITORIES", "[]"))
+        assertFalse(BackupUtils.isTransferable("download_header_cache", "{\"Cookie\":\"session=abc\"}"))
+        assertFalse(BackupUtils.isTransferable("auto_update_plugins", true))
+        assertFalse(BackupUtils.isTransferable("auto_download_plugins_key2", 3))
+        assertTrue(BackupUtils.isTransferable("0/user_pinned_providers", "Example"))
+        assertTrue(BackupUtils.isTransferable("result_watch_state_data", "{}"))
+        assertTrue(BackupUtils.isTransferable("app_theme_key", "dark"))
+        assertTrue(BackupUtils.isTransferable("user_pinned_providers", "Example"))
+        assertTrue(BackupUtils.isTransferable("desktop_torrent_port", 8099))
+        assertTrue(BackupUtils.isTransferable("REPOSITORIES_KEY", "[{\"url\":\"https://example.org/repo.json\"}]"))
+    }
+
+    @Test
+    fun restoreIgnoresSecretsTorrentAndHttpRepositories() {
+        val backupFile = BackupUtils.BackupFile(
+            datastore = BackupUtils.BackupVars(
+                bool = null, int = null,
+                string = mapOf(
+                    "sign_in_clients/MAL_SECRET" to "must-not-land",
+                    "REPOSITORIES_KEY" to "[{\"iconUrl\":null,\"name\":\"Good\",\"url\":\"https://example.org/repo.json\"},{\"iconUrl\":null,\"name\":\"Bad\",\"url\":\"http://example.org/repo.json\"}]",
+                ),
+                float = null, long = null, stringSet = null,
+            ),
+            settings = BackupUtils.BackupVars(
+                bool = mapOf("desktop_torrent_enabled" to true, "show_hd_key" to true),
+                int = null,
+                string = mapOf("desktop_stremio_addons_v1" to "must-not-land"),
+                float = null, long = null, stringSet = null,
+            ),
+        )
+        val ctx = AndroidRuntime.context
+        try {
+            BackupUtils.restore(ctx, backupFile, restoreSettings = true, restoreDataStore = true)
+            SharedPreferencesImpl.flushAll()
+            val data = ctx.getSharedPreferences(PREFERENCES_NAME, android.content.Context.MODE_PRIVATE)
+            assertFalse(data.contains("sign_in_clients/MAL_SECRET"))
+            val repos = data.getString("REPOSITORIES_KEY", "") ?: ""
+            assertTrue("https://example.org/repo.json" in repos, "https repository is kept: $repos")
+            assertFalse("http://example.org" in repos, "http repository is dropped: $repos")
+            assertFalse(defaultPrefs().contains("desktop_torrent_enabled"), "a backup must not turn torrents on")
+            assertFalse(defaultPrefs().contains("desktop_stremio_addons_v1"))
+        } finally {
+            ctx.getSharedPreferences(PREFERENCES_NAME, android.content.Context.MODE_PRIVATE)
+                .edit().remove("REPOSITORIES_KEY").remove("sign_in_clients/MAL_SECRET").apply()
+            defaultPrefs().edit().remove("desktop_torrent_enabled").remove("desktop_stremio_addons_v1").apply()
+            SharedPreferencesImpl.flushAll()
+        }
+    }
+
+    @Test
+    fun restoreSummarySaysWhatWillHappen() {
+        val backupFile = BackupUtils.BackupFile(
+            datastore = BackupUtils.BackupVars(
+                int = null,
+                string = mapOf(
+                    "REPOSITORIES_KEY" to "[{\"iconUrl\":null,\"name\":\"Example Repo\",\"url\":\"https://example.org/repo.json\"}]",
+                    "DESKTOP_BACKUP_PLUGINS" to "[{\"internalName\":\"ExampleProvider\",\"url\":\"https://example.org/Example.cs3\"}]",
+                    "sign_in_clients/SIMKL_SECRET" to "ignored",
+                ),
+                bool = mapOf("desktop_torrent_enabled" to true),
+                float = null, long = null, stringSet = null,
+            ),
+            settings = BackupUtils.BackupVars(
+                bool = null,
+                int = null, string = null, float = null, long = null, stringSet = null,
+            ),
+        )
+        val summary = BackupUtils.restoreSummary(backupFile)
+        assertTrue("Repositories: 1" in summary, summary)
+        assertTrue("https://example.org/repo.json" in summary, summary)
+        assertTrue("Extensions to download again: 1" in summary, summary)
+        assertTrue("ExampleProvider" in summary, summary)
+        assertTrue("asks to turn torrents ON. That is ignored" in summary, summary)
+        assertTrue("no file hash are not downloaded again" in summary, summary)
+        assertTrue("Nothing has been changed yet" in summary, summary)
+    }
+
+    @Test
+    fun oversizedBackupFileIsRefused() {
+        assertEquals("hello", BackupUtils.readBackupText("hello".byteInputStream()))
+        val big = object : java.io.InputStream() {
+            private var left = BackupUtils.MAX_BACKUP_BYTES + 1
+            override fun read(): Int = if (left-- > 0) 'a'.code else -1
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                if (left <= 0) return -1
+                val n = minOf(len, left)
+                b.fill('a'.code.toByte(), off, off + n)
+                left -= n
+                return n
+            }
+        }
+        assertNull(BackupUtils.readBackupText(big))
     }
 }

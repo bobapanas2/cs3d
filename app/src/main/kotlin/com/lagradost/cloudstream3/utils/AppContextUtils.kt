@@ -528,23 +528,36 @@ object AppContextUtils {
         return data
     }
 
+    /**
+     * desktop (Boba security): a repository link (cloudstreamrepo://, https://cs.repo/, or a web page asking to
+     * install one) only fetches the manifest so it can be shown. Nothing is added until the user presses
+     * "Add repository" in the dialog; Dismiss (or closing it) adds nothing.
+     */
     fun Activity.loadRepository(url: String) {
-        ioSafe {
-            val repo = RepositoryManager.parseRepository(url) ?: return@ioSafe
-            val data = RepositoryData(
-                repo.iconUrl ?: "",
-                repo.name,
-                url,
-                repo.description
-            )
-            RepositoryManager.addRepository(data)
-            main {
+        val normalized = RepositoryManager.repoLinkToUrl(url)
+        if (normalized == null) {
+            Log.w("AppContextUtils", "Repository link refused (not an https address, or a short code): ${url.take(120)}")
+            runOnUiThread {
                 showToast(
-                    getString(R.string.player_loaded_subtitles, repo.name),
+                    "That repository link was refused: only a full https address is accepted, no http and no short links.",
                     Toast.LENGTH_LONG
                 )
             }
-            afterRepositoryLoadedEvent.invoke(true)
+            return
+        }
+        ioSafe {
+            val repo = RepositoryManager.parseRepository(normalized) ?: run {
+                main {
+                    showToast("No repository was found at that address.", Toast.LENGTH_LONG)
+                }
+                return@ioSafe
+            }
+            val data = RepositoryData(
+                repo.iconUrl ?: "",
+                repo.name,
+                normalized,
+                repo.description
+            )
             addRepositoryDialog(data)
         }
     }
@@ -552,27 +565,50 @@ object AppContextUtils {
     fun Activity.addRepositoryDialog(
         repositoryData: RepositoryData
     ) {
-        val repos = RepositoryManager.getRepositories()
+        val alreadyAdded = RepositoryManager.getRepositories().any { it.url == repositoryData.url }
 
-        // navigate to newly added repository on pressing Open Repository
-        fun openAddedRepo() {
-            if (repos.isNotEmpty()) {
-                navigate(
-                    R.id.global_to_navigation_settings_plugins,
-                    PluginsFragment.newInstance(
-                        repositoryData,
-                    )
+        fun openRepo() {
+            navigate(
+                R.id.global_to_navigation_settings_plugins,
+                PluginsFragment.newInstance(
+                    repositoryData,
                 )
-            }
+            )
         }
 
         runOnUiThread {
             AlertDialog.Builder(this).apply {
-                setTitle(repositoryData.name)
-                setMessage(R.string.download_all_plugins_from_repo)
-                setPositiveButton(R.string.open_downloaded_repo) { _, _ ->
-                    openAddedRepo()
+                setTitle(if (alreadyAdded) repositoryData.name else "Add this repository?")
+                setMessage(
+                    buildString {
+                        append(repositoryData.name)
+                        repositoryData.description?.takeIf { it.isNotBlank() }?.let { append("\n\n").append(it) }
+                        append("\n\nFrom: ").append(repositoryData.url)
+                        if (alreadyAdded) {
+                            append("\n\nThis repository is already added. Nothing changes unless you open it.")
+                        } else {
+                            append("\n\nA repository offers extensions, and extensions run code in this app. Only add it if you trust where this link came from.")
+                            append("\n\nNothing is added until you press \"Add repository\".")
+                        }
+                    }
+                )
+                if (alreadyAdded) {
+                    setPositiveButton(R.string.open_downloaded_repo) { _, _ -> openRepo() }
+                } else {
+                    setPositiveButton("Add repository") { _, _ ->
+                        ioSafe {
+                            RepositoryManager.addRepository(repositoryData)
+                            main {
+                                showToast(
+                                    getString(R.string.player_loaded_subtitles, repositoryData.name),
+                                    Toast.LENGTH_LONG
+                                )
+                            }
+                            afterRepositoryLoadedEvent.invoke(true)
+                        }
+                    }
                 }
+                // Dismiss = cancel: the repository is not added
                 setNegativeButton(R.string.dismiss, null)
                 show().setDefaultFocus()
             }

@@ -314,12 +314,22 @@ object PluginManager {
         val missing = getPluginsOnline().filter { !it.url.isNullOrBlank() && !File(it.filePath).exists() }
         if (missing.isEmpty()) return 0
         Log.i(TAG, "${missing.size} extension files are missing, downloading them again")
+        // desktop (Boba security): this happens on its own at start, so it needs the file hash from a repository,
+        // like an automatic update. Without one the file is not fetched again; installing it by hand still works.
+        val repositories = ((getKey<Array<RepositoryData>>(REPOSITORIES_KEY) ?: emptyArray()) + PREBUILT_REPOSITORIES).distinctBy { it.url }
+        val offered = repositories.flatMap { getRepoPlugins(it) ?: emptyList() }
         val gate = kotlinx.coroutines.sync.Semaphore(4)
         val done = java.util.concurrent.atomic.AtomicInteger()
         missing.amap { data ->
             gate.withPermit {
+                val hash = offered.firstOrNull { it.plugin.url == data.url }?.plugin?.fileHash
+                    ?: offered.firstOrNull { it.plugin.internalName == data.internalName }?.plugin?.fileHash
+                if (hash.isNullOrBlank()) {
+                    Log.w(TAG, "Missing extension ${data.internalName} was not downloaded again: no repository gives a file hash for it. Install it again from Extensions if you still want it.")
+                    return@withPermit
+                }
                 // one more try: the connection can drop while many files are fetched
-                if ((1..2).any { downloadPlugin(activity, data.url!!, null, data.internalName, File(data.filePath), false) }) done.incrementAndGet()
+                if ((1..2).any { downloadPlugin(activity, data.url!!, hash, data.internalName, File(data.filePath), false, requireHash = true) }) done.incrementAndGet()
             }
         }
         return done.get()
@@ -548,10 +558,15 @@ object PluginManager {
 
         val updatedPlugins = java.util.Collections.synchronizedList(mutableListOf<String>())
         val updatedPaths = java.util.Collections.synchronizedSet(HashSet<String>())
+        // desktop (Boba security): automatic updates only happen with a file hash that matches (see downloadPluginToFile)
+        val skippedNoHash = java.util.Collections.synchronizedList(mutableListOf<String>())
 
         suspend fun updateOne(pluginData: OnlinePluginData) {
             if (pluginData.isDisabled) {
                 unloadPlugin(pluginData.savedData.filePath)
+            } else if (pluginData.isOutdated && pluginData.onlineData.plugin.fileHash.isNullOrBlank()) {
+                Log.w(TAG, "Automatic update of ${pluginData.onlineData.plugin.name} skipped: its repository gives no file hash. It can still be updated by hand from Extensions.")
+                skippedNoHash.add(pluginData.onlineData.plugin.name)
             } else if (pluginData.isOutdated) {
                 val path = File(pluginData.savedData.filePath).absolutePath
                 // deferred mode: only an extension that is already loaded (the Home one) is reloaded with the
@@ -564,7 +579,8 @@ object PluginManager {
                     pluginData.onlineData.plugin.fileHash,
                     pluginData.savedData.internalName,
                     File(pluginData.savedData.filePath),
-                    !sequential || alreadyLoaded
+                    !sequential || alreadyLoaded,
+                    requireHash = true
                 ).let { success ->
                     if (success) {
                         if (sequential && !alreadyLoaded) {
@@ -580,6 +596,13 @@ object PluginManager {
             }
         }
         if (sequential) outdatedPlugins.forEach { updateOne(it) } else outdatedPlugins.amap { updateOne(it) }
+
+        if (skippedNoHash.isNotEmpty()) {
+            com.lagradost.desktop.ui.Toasts.show(
+                "${skippedNoHash.size} extension update(s) were skipped because the repository gives no file hash to check them against (${skippedNoHash.joinToString()}). Update them by hand from Extensions if you trust the repository.",
+                true,
+            )
+        }
 
         main {
             val uitext = txt(R.string.plugins_updated, updatedPlugins.size)
@@ -684,13 +707,19 @@ object PluginManager {
         //Log.i(TAG, "notDownloadedPlugins => ${notDownloadedPlugins.toJson()}")
 
         notDownloadedPlugins.amap { pluginData ->
+            // desktop (Boba security): downloading new extensions on its own also needs a file hash
+            if (pluginData.onlineData.plugin.fileHash.isNullOrBlank()) {
+                Log.w(TAG, "Automatic download of ${pluginData.onlineData.plugin.name} skipped: its repository gives no file hash.")
+                return@amap
+            }
             downloadPlugin(
                 activity,
                 pluginData.onlineData.plugin.url,
                 pluginData.onlineData.plugin.fileHash,
                 pluginData.savedData.internalName,
                 pluginData.onlineData.repositoryData.url,
-                !pluginData.isDisabled
+                !pluginData.isDisabled,
+                requireHash = true
             ).let { success ->
                 if (success)
                     newDownloadPlugins.add(pluginData.onlineData.plugin.name)
@@ -1256,10 +1285,11 @@ object PluginManager {
         pluginHash: String?,
         internalName: String,
         repositoryUrl: String,
-        loadPlugin: Boolean
+        loadPlugin: Boolean,
+        requireHash: Boolean = false
     ): Boolean {
         val file = getPluginPath(activity, internalName, repositoryUrl)
-        return downloadPlugin(activity, pluginUrl, pluginHash, internalName, file, loadPlugin)
+        return downloadPlugin(activity, pluginUrl, pluginHash, internalName, file, loadPlugin, requireHash)
     }
 
     suspend fun downloadPlugin(
@@ -1269,11 +1299,12 @@ object PluginManager {
         internalName: String,
         file: File,
         loadPlugin: Boolean,
+        requireHash: Boolean = false,
     ): Boolean =
         // desktop: one download of a file at a time. "Install" on a card and "Install all" (or the update check) at once both loaded the extension
         // into the app before either saw the other's copy: its sources were listed twice on Home until the next start
         downloadLocks.computeIfAbsent(file.absolutePath) { Mutex() }.withLock {
-            downloadPluginLocked(activity, pluginUrl, pluginHash, internalName, file, loadPlugin)
+            downloadPluginLocked(activity, pluginUrl, pluginHash, internalName, file, loadPlugin, requireHash)
         }
 
     private val downloadLocks = java.util.concurrent.ConcurrentHashMap<String, Mutex>()
@@ -1285,11 +1316,12 @@ object PluginManager {
         internalName: String,
         file: File,
         loadPlugin: Boolean,
+        requireHash: Boolean = false,
     ): Boolean {
         try {
             Log.d(TAG, "Downloading plugin: $pluginUrl to ${file.absolutePath}")
             // The plugin file needs to be salted with the repository url hash as to allow multiple repositories with the same internal plugin names
-            val newFile = downloadPluginToFile(activity, pluginUrl, file, pluginHash) ?: return false
+            val newFile = downloadPluginToFile(activity, pluginUrl, file, pluginHash, requireHash) ?: return false
 
             val data = PluginData(
                 internalName,

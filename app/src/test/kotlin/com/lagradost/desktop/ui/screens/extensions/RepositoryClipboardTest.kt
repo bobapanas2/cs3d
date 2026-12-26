@@ -15,9 +15,11 @@ class RepositoryClipboardTest {
     }
 
     @Test
-    fun shortCodesAreTaken() {
-        assertTrue(looksLikeRepository("phisher"))
-        assertTrue(looksLikeRepository("my-repo_1.0"))
+    fun shortCodesAndHttpAreNotTaken() {
+        // short codes were resolved through third-party shorteners; only the full https address is accepted now
+        assertFalse(looksLikeRepository("phisher"))
+        assertFalse(looksLikeRepository("my-repo_1.0"))
+        assertFalse(looksLikeRepository("http://example.org/repo.json"))
     }
 
     @Test

@@ -187,7 +187,7 @@ private fun ExtensionsStep() {
             if (!busy && url.isNotBlank()) addRepo(url, ext, onBusy = { busy = it }, onAdded = { url = "" })
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextBox(url, { url = it }, Modifier.weight(1f), placeholder = "Repository URL or short code", leadingIcon = Icons.Link, enabled = !busy, onSubmit = submit)
+            TextBox(url, { url = it }, Modifier.weight(1f), placeholder = "Repository https address", leadingIcon = Icons.Link, enabled = !busy, onSubmit = submit)
             Button(if (busy) "Adding…" else "Add repository", submit, kind = ButtonKind.Accent, enabled = !busy && url.isNotBlank(), icon = Icons.Add)
         }
         if (repoList.isNotEmpty()) FText("Repositories: " + repoList.joinToString { it.name }, style = Fluent.type.caption, color = c.textSecondary)
@@ -197,7 +197,7 @@ private fun ExtensionsStep() {
             Modifier.fillMaxWidth().background(c.card, RoundedCornerShape(FluentShapes.control)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             FText("Where extensions come from", style = Fluent.type.bodyStrong)
-            FText("A repository is a list of extensions published by its makers. Paste its address (a link that usually ends in .json) or the short code its page gives, then press Add repository.", style = Fluent.type.caption, color = c.textSecondary)
+            FText("A repository is a list of extensions published by its makers. Paste its full https address (a link that usually ends in .json), then press Add repository. Short codes and http addresses are not accepted.", style = Fluent.type.caption, color = c.textSecondary)
             FText("A cloudstreamrepo:// link opened in your browser, or dropped on this window, adds it too. You can skip this and add repositories later in Settings > Extensions and sources.", style = Fluent.type.caption, color = c.textSecondary)
         }
         if (repoList.isNotEmpty() || items.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {

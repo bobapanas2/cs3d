@@ -255,7 +255,7 @@ fun ExtensionsScreen() {
                             RepoRow(repo.name, repo.url, repo.iconUrl, selected == repo.url, Icons.Extensions, { selectTab(repo.url) }, repo, customIcon = customIcon)
                         }
                         if (repoList.isEmpty()) item(key = "no-repos") {
-                            FText("No repositories yet. Add one with its URL (or a short code), then install the providers you want.", color = c.textSecondary, style = Fluent.type.caption, modifier = Modifier.padding(8.dp))
+                            FText("No repositories yet. Add one with its full https address, then install the providers you want.", color = c.textSecondary, style = Fluent.type.caption, modifier = Modifier.padding(8.dp))
                         }
                     }
                 }
@@ -669,17 +669,17 @@ private fun confirmRemove(repo: RepositoryData) {
 }
 
 /**
- * Is a copied text worth putting in the "Add repository" box: the address of a repository file (or of GitHub's raw files, or one that says "repo" or
- * "cloudstream"), or a short code (letters, digits, no spaces). The box used to take any link and any short text: a page link or a word copied for another
- * purpose appeared in it.
+ * Is a copied text worth putting in the "Add repository" box: the https address of a repository file (or of GitHub's raw files, or one that says
+ * "repo" or "cloudstream"). Short codes and http addresses are refused by RepositoryManager, so they are not offered here either. The box used to
+ * take any link and any short text: a page link or a word copied for another purpose appeared in it.
  */
 internal fun looksLikeRepository(text: String): Boolean {
     if (text.isEmpty() || text.any { it.isWhitespace() }) return false
-    if (text.startsWith("http://") || text.startsWith("https://") || text.startsWith("cloudstreamrepo://")) {
+    if (text.startsWith("https://") || text.startsWith("cloudstreamrepo://")) {
         val t = text.lowercase()
         return t.endsWith(".json") || "raw.githubusercontent.com" in t || "repo" in t || "cloudstream" in t
     }
-    return text.length in 3..39 && text.all { it.isLetterOrDigit() || it == '-' || it == '_' || it == '.' }
+    return false
 }
 
 internal data class AddRepositoryResult(
@@ -738,7 +738,7 @@ internal fun addRepositoryDialog(
         if (busy) return
         val input = url.trim()
         if (input.isEmpty()) {
-            error = "Enter a repository address or short code"
+            error = "Enter the full https address of a repository"
             return
         }
         val customName = name
@@ -774,13 +774,13 @@ internal fun addRepositoryDialog(
     dialog = Overlays.Dialog(title = "Add repository", primary = null, close = null, width = 520.dp) { dismiss ->
         val c = Fluent.colors
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            FText("Paste the address of a CloudStream repository (repo.json or its short code).", color = c.textSecondary)
+            FText("Paste the full https address of a CloudStream repository (repo.json). Short codes and http addresses are not accepted.", color = c.textSecondary)
             val urlFocus = remember { FocusRequester() }
             TextBox(
                 url,
                 { url = it; error = null },
                 Modifier.fillMaxWidth(),
-                placeholder = "https://…/repo.json or short code",
+                placeholder = "https://…/repo.json",
                 leadingIcon = Icons.Link,
                 enabled = !busy,
                 onSubmit = ::submit,

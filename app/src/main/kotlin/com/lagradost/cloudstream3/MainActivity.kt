@@ -303,9 +303,10 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
                         return handleAppIntentUrl(activity, unwrapped, isWebview, extraArgs)
                     }
                     if (str.startsWith("https://cs.repo")) {
-                        // desktop: "https://cs.repo/?https://..." became "https://https://..." (see RepositoryManager.repoLinkToUrl)
-                        val realUrl = com.lagradost.cloudstream3.plugins.RepositoryManager.repoLinkToUrl(str) ?: ("https://" + str.substringAfter("?"))
-                        println("Repository url: $realUrl")
+                        // desktop: "https://cs.repo/?https://..." became "https://https://..." (see RepositoryManager.repoLinkToUrl).
+                        // Boba security: no fallback that guesses an address; an http or short-code target is refused in
+                        // loadRepository, and the repository is only added after the user confirms the dialog there.
+                        val realUrl = com.lagradost.cloudstream3.plugins.RepositoryManager.repoLinkToUrl(str) ?: str
                         loadRepository(realUrl)
                         return true
                     } else if (str.contains(APP_STRING) || str.contains("localhost:${com.lagradost.desktop.net.OAuthCallback.PORT}") || str.contains("127.0.0.1:${com.lagradost.desktop.net.OAuthCallback.PORT}") || AccountManager.allApis.any { it.isValidRedirectUrl(str) }) {
@@ -349,8 +350,9 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
                             }
                         }
                     } else if (safeURI(str)?.scheme == APP_STRING_REPO) {
-                        val url = str.replaceFirst(APP_STRING_REPO, "https")
-                        loadRepository(url)
+                        // desktop (Boba security): repoLinkToUrl unwraps cloudstreamrepo:// and refuses http/short-code
+                        // targets; loadRepository asks before adding anything
+                        loadRepository(str)
                         return true
                     } else if (safeURI(str)?.scheme == APP_STRING_SEARCH) {
                         val query = str.substringAfter("$APP_STRING_SEARCH://")

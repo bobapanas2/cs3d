@@ -13,7 +13,11 @@ class RepositoryParsingTest {
     fun plainAddressesStayAsTheyAre() {
         assertEquals(raw, RepositoryManager.repoLinkToUrl(raw))
         assertEquals(raw, RepositoryManager.repoLinkToUrl("  $raw  "))
-        assertEquals("http://example.org/repo.json", RepositoryManager.repoLinkToUrl("http://example.org/repo.json"))
+        // http is refused: code must not be fetched over a connection anyone on the path can rewrite
+        assertNull(RepositoryManager.repoLinkToUrl("http://example.org/repo.json"))
+        // ...except on this same PC, where a developer serves a repository locally
+        assertEquals("http://localhost:8080/repo.json", RepositoryManager.repoLinkToUrl("http://localhost:8080/repo.json"))
+        assertEquals("http://127.0.0.1:8080/repo.json", RepositoryManager.repoLinkToUrl("http://127.0.0.1:8080/repo.json"))
     }
 
     @Test
@@ -28,6 +32,44 @@ class RepositoryParsingTest {
     fun shortCodesAreNotLinks() {
         assertNull(RepositoryManager.repoLinkToUrl("megarepo"))
         assertNull(RepositoryManager.repoLinkToUrl("!abc"))
+    }
+
+    @Test
+    fun shortCodesAreRefusedNotResolved() = kotlinx.coroutines.runBlocking {
+        // no third-party shortener decides which repository gets added
+        assertNull(RepositoryManager.parseRepoUrl("megarepo"))
+        assertNull(RepositoryManager.parseRepoUrl("!abc"))
+        assertNull(RepositoryManager.parseRepoUrl("http://example.org/repo.json"))
+        assertEquals(raw, RepositoryManager.parseRepoUrl(raw))
+    }
+
+    @Test
+    fun deepLinksToHttpAreRefused() {
+        assertNull(RepositoryManager.repoLinkToUrl("cloudstreamrepo://http://example.org/repo.json"))
+        assertNull(RepositoryManager.repoLinkToUrl("https://cs.repo/?http://example.org/repo.json"))
+        assertNull(RepositoryManager.repoLinkToUrl("https://user:pass@example.org/repo.json"))
+    }
+
+    @Test
+    fun shortenerAddressesAreRefused() {
+        // the short address itself as a repository address: the stored address would stay the short link,
+        // so its owner would decide which code the automatic updater fetches
+        assertNull(RepositoryManager.repoLinkToUrl("https://cutt.ly/abc123"))
+        assertNull(RepositoryManager.repoLinkToUrl("https://py.md/abc"))
+        assertNull(RepositoryManager.repoLinkToUrl("cloudstreamrepo://cutt.ly/abc123"))
+        assertNull(RepositoryManager.repoLinkToUrl("https://cs.repo/?cutt.ly/abc123"))
+        assertEquals(false, RepositoryManager.isSecureRepositoryUrl("https://bit.ly/abc"))
+        assertEquals(false, RepositoryManager.isSecureRepositoryUrl("https://www.cutt.ly/abc"))
+        assertEquals(false, RepositoryManager.isSecureRepositoryUrl("https://cutt.ly./abc"))
+    }
+
+    @Test
+    fun secureUrlRule() {
+        assertEquals(true, RepositoryManager.isSecureRepositoryUrl("https://example.org/repo.json"))
+        assertEquals(false, RepositoryManager.isSecureRepositoryUrl("http://example.org/repo.json"))
+        assertEquals(true, RepositoryManager.isSecureRepositoryUrl("http://[::1]:8080/repo.json"))
+        assertEquals(false, RepositoryManager.isSecureRepositoryUrl("ftp://example.org/repo.json"))
+        assertEquals(false, RepositoryManager.isSecureRepositoryUrl("not a url"))
     }
 
     private fun entry(name: String, authors: String = "[\"someone\"]") = """
