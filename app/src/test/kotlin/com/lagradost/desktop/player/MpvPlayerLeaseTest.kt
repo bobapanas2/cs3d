@@ -653,10 +653,10 @@ class MpvPlayerLeaseTest {
         assertEquals("32MiB", normal.maxBackBytes)
 
         val lowEnd = MpvPlayer.resolveDemuxerCache(light = true)
-        assertEquals("30", lowEnd.cacheSecs)
-        assertEquals("30", lowEnd.readaheadSecs)
-        assertEquals("48MiB", lowEnd.maxBytes)
-        assertEquals("12MiB", lowEnd.maxBackBytes)
+        assertEquals("20", lowEnd.cacheSecs)
+        assertEquals("20", lowEnd.readaheadSecs)
+        assertEquals("32MiB", lowEnd.maxBytes)
+        assertEquals("8MiB", lowEnd.maxBackBytes)
 
         val prevPerformance = com.lagradost.desktop.ui.fluent.Appearance.performance
         try {
@@ -665,10 +665,10 @@ class MpvPlayerLeaseTest {
             val lowEndPlayer = MpvPlayer(lowEndFake)
             assertTrue(lowEndPlayer.initMpvIfNeeded())
             val lowEndOpts = lowEndFake.optionSetCalls.associate { it.second to it.third }
-            assertEquals("30", lowEndOpts["cache-secs"])
-            assertEquals("30", lowEndOpts["demuxer-readahead-secs"])
-            assertEquals("48MiB", lowEndOpts["demuxer-max-bytes"])
-            assertEquals("12MiB", lowEndOpts["demuxer-max-back-bytes"])
+            assertEquals("20", lowEndOpts["cache-secs"])
+            assertEquals("20", lowEndOpts["demuxer-readahead-secs"])
+            assertEquals("32MiB", lowEndOpts["demuxer-max-bytes"])
+            assertEquals("8MiB", lowEndOpts["demuxer-max-back-bytes"])
             lowEndPlayer.release()
             lowEndPlayer.destroyed.get(5, TimeUnit.SECONDS)
 

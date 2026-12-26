@@ -196,12 +196,10 @@ class BinaryResourceTableEquivalenceTest {
         val configs = listOf(
             "default-en" to Configuration().apply { locale = Locale.ENGLISH; uiMode = Configuration.UI_MODE_NIGHT_NO },
             "night-en" to Configuration().apply { locale = Locale.ENGLISH; uiMode = Configuration.UI_MODE_NIGHT_YES },
-            "fr-day" to Configuration().apply { locale = Locale.FRENCH; uiMode = Configuration.UI_MODE_NIGHT_NO },
-            "fr-night" to Configuration().apply { locale = Locale.FRENCH; uiMode = Configuration.UI_MODE_NIGHT_YES },
-            "es" to Configuration().apply { locale = Locale.forLanguageTag("es"); uiMode = Configuration.UI_MODE_NIGHT_NO },
-            "ru" to Configuration().apply { locale = Locale.forLanguageTag("ru"); uiMode = Configuration.UI_MODE_NIGHT_NO },
-            "ar" to Configuration().apply { locale = Locale.forLanguageTag("ar"); uiMode = Configuration.UI_MODE_NIGHT_NO },
-            "ja" to Configuration().apply { locale = Locale.JAPANESE; uiMode = Configuration.UI_MODE_NIGHT_NO },
+            // packaged locales are trimmed to English + Indonesian (see GenerateAndroidR); other locales
+            // fall back to the default values, so equivalence is checked in the packaged locales
+            "id-day" to Configuration().apply { locale = Locale.forLanguageTag("id"); uiMode = Configuration.UI_MODE_NIGHT_NO },
+            "id-night" to Configuration().apply { locale = Locale.forLanguageTag("id"); uiMode = Configuration.UI_MODE_NIGHT_YES },
         )
 
         val valueClasses = listOf(

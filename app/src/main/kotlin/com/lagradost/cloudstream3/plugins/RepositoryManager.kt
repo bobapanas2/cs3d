@@ -162,7 +162,9 @@ object RepositoryManager {
     internal fun isSecureRepositoryUrl(url: String): Boolean {
         val uri = runCatching { java.net.URI(url.trim()) }.getOrNull() ?: return false
         if (uri.userInfo != null) return false
-        val host = uri.host?.lowercase()?.removeSuffix(".") ?: return false
+        val host = (uri.host ?: uri.rawAuthority?.substringBeforeLast('@')?.let {
+            if (it.startsWith("[")) it.substringBefore(']') + "]" else it.substringBefore(':')
+        })?.lowercase()?.removeSuffix(".")?.removeSurrounding("[", "]") ?: return false
         if (shortenerHosts.any { host == it || host.endsWith(".$it") }) return false
         return when (uri.scheme?.lowercase()) {
             "https" -> true

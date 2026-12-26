@@ -164,8 +164,9 @@ class ImageQualityTest {
         assertEquals(tmdb.format("w500"), ImageQuality.betterUrl(tmdb.format("w185"), 1920, light = true))
         assertEquals(tmdb.format("w500"), ImageQuality.betterUrl(tmdb.format("w342"), 1200, light = true))
         assertNull(ImageQuality.betterUrl(tmdb.format("w500"), 1920, light = true))
-        assertNull(ImageQuality.betterUrl(tmdb.format("w780"), 1920, light = true))
-        assertNull(ImageQuality.betterUrl(tmdb.format("w780"), 1200, light = true))
+        // a bigger picture than the light cap is brought down to w500, not kept
+        assertEquals(tmdb.format("w500"), ImageQuality.betterUrl(tmdb.format("w780"), 1920, light = true))
+        assertEquals(tmdb.format("w500"), ImageQuality.betterUrl(tmdb.format("w780"), 1200, light = true))
 
         // Mirror stills cap at 720 and never return 1280
         val still = "https://imgcdn.kim/epimg/150/80114856.jpg"

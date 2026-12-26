@@ -43,6 +43,7 @@ class TmdbOffEdtAndHelpersTest {
             AndroidRuntime.startApplication(Application())
         }
         Tmdb.clearCacheForTest()
+        System.setProperty("cloudstream.tmdbkey", "test-key")
         Appearance.tmdbEnabled = true
         Appearance.tmdbRegion = "US"
     }
@@ -52,6 +53,7 @@ class TmdbOffEdtAndHelpersTest {
         app = savedApp
         Appearance.tmdbEnabled = savedEnabled
         Appearance.tmdbRegion = savedRegion
+        System.clearProperty("cloudstream.tmdbkey")
         Tmdb.clearCacheForTest()
         savedDataDir?.let { AndroidRuntime.init(it) }
         tempDataDir?.deleteRecursively()

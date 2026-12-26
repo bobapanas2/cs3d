@@ -55,7 +55,10 @@ class GraphicsTest {
         assertTrue(LowEnd.isLowEnd(LowEnd.Facts(3.9, 4)))
         assertTrue(LowEnd.isLowEnd(LowEnd.Facts(16.0, 2)))
         assertTrue(LowEnd.isLowEnd(LowEnd.Facts(5.8, 8)))
-        assertFalse(LowEnd.isLowEnd(LowEnd.Facts(7.8, 4)))
+        // Boba light thresholds: an 8 GB PC or a 4-thread PC gets the light look too
+        assertTrue(LowEnd.isLowEnd(LowEnd.Facts(7.8, 4)))
+        assertTrue(LowEnd.isLowEnd(LowEnd.Facts(8.59, 8)))
+        assertTrue(LowEnd.isLowEnd(LowEnd.Facts(16.0, 4)))
         assertFalse(LowEnd.isLowEnd(LowEnd.Facts(16.0, 8)))
     }
 
@@ -64,7 +67,7 @@ class GraphicsTest {
         val fourThreads = LowEnd.Facts(16.0, 4)
         val eightGiB = LowEnd.Facts(8.59, 8)
         for (pc in listOf(fourThreads, eightGiB)) {
-            assertFalse(LowEnd.isLowEnd(pc))
+            assertTrue(LowEnd.isLowEnd(pc))
             assertTrue(LowEnd.limitPreloading(PerformanceMode.Auto, pc))
             assertFalse(LowEnd.limitPreloading(PerformanceMode.Full, pc))
             assertFalse(LowEnd.limitPreloading(PerformanceMode.Smooth, pc))

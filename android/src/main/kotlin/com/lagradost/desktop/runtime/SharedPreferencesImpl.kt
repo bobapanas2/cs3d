@@ -593,17 +593,22 @@ class SharedPreferencesImpl(private val file: File) : SharedPreferences {
      * fallback: the caller keeps the previously stored value (a new secret is simply not saved) instead.
      */
     private fun encryptSecret(key: String, plain: String): String? = runCatching {
-        ENCRYPTED_PREFIX + java.util.Base64.getEncoder()
-            .encodeToString(secretCipher.encrypt(plain.toByteArray(Charsets.UTF_8)))
+        // host work even when an extension's write triggered it: the key file is a sensitive host file
+        com.lagradost.desktop.sandbox.SandboxGate.run(java.util.function.Supplier {
+            ENCRYPTED_PREFIX + java.util.Base64.getEncoder()
+                .encodeToString(secretCipher.encrypt(plain.toByteArray(Charsets.UTF_8)))
+        })
     }.onFailure {
         android.util.Log.w("SharedPreferences", "secret $key could not be encrypted and was not stored in plaintext: ${it.message}")
     }.getOrNull()
 
     private fun decryptSecret(key: String, stored: String): String? = runCatching {
-        String(
-            secretCipher.decrypt(java.util.Base64.getDecoder().decode(stored.removePrefix(ENCRYPTED_PREFIX))),
-            Charsets.UTF_8,
-        )
+        com.lagradost.desktop.sandbox.SandboxGate.run(java.util.function.Supplier {
+            String(
+                secretCipher.decrypt(java.util.Base64.getDecoder().decode(stored.removePrefix(ENCRYPTED_PREFIX))),
+                Charsets.UTF_8,
+            )
+        })
     }.onFailure {
         if (decryptWarned.add(key)) {
             android.util.Log.w("SharedPreferences", "secret $key could not be decrypted, treated as absent (sign in again)")

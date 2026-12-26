@@ -18,8 +18,8 @@ class DesktopBootstrapWorkerPrewarmTest {
             ),
         )
 
-        // Normal startup budget allows eager worker prewarm when isolation is enabled and online plugins exist
-        assertTrue(
+        // Boba: the worker is never prewarmed, in any mode; it starts when an extension is first used
+        assertFalse(
             DesktopBootstrap.shouldPrewarmWorker(
                 isolationEnabled = true,
                 hasOnlinePlugins = true,

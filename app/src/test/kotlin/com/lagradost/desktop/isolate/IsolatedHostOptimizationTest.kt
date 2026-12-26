@@ -373,7 +373,7 @@ class IsolatedHostOptimizationTest {
         assertTrue(Appearance.light)
         val lowEndBudget = IsolatedHost.currentBudget()
         assertEquals(WorkerResourceBudget.lowEnd, lowEndBudget)
-        assertEquals(768L * 1024 * 1024, lowEndBudget.jobMemoryLimitBytes)
+        assertEquals(WorkerResourceBudget.lowEnd.jobMemoryLimitBytes, lowEndBudget.jobMemoryLimitBytes)
         assertEquals(60_000L, lowEndBudget.idleTimeoutMs)
         assertEquals(15_000L, lowEndBudget.playbackIdleTimeoutMs)
         assertEquals(2, lowEndBudget.maxReloadConcurrency)
@@ -384,19 +384,19 @@ class IsolatedHostOptimizationTest {
         assertFalse(Appearance.light)
         val normalBudget = IsolatedHost.currentBudget()
         assertEquals(WorkerResourceBudget.PROFILE_NORMAL, normalBudget.profileKey)
-        assertEquals(1_536L * 1024 * 1024, normalBudget.jobMemoryLimitBytes)
-        assertEquals(300_000L, normalBudget.idleTimeoutMs)
-        assertEquals(60_000L, normalBudget.playbackIdleTimeoutMs)
-        assertEquals(Runtime.getRuntime().availableProcessors().coerceIn(2, 6), normalBudget.maxReloadConcurrency)
-        assertTrue(normalBudget.allowPrewarm)
+        assertEquals(1_024L * 1024 * 1024, normalBudget.jobMemoryLimitBytes)
+        assertEquals(60_000L, normalBudget.idleTimeoutMs)
+        assertEquals(30_000L, normalBudget.playbackIdleTimeoutMs)
+        assertEquals(Runtime.getRuntime().availableProcessors().coerceIn(2, 4), normalBudget.maxReloadConcurrency)
+        assertFalse(normalBudget.allowPrewarm)
         assertTrue(normalBudget.allowCdsTraining)
 
         // Core-count scaling bounds for normal profile
         assertEquals(2, WorkerResourceBudget.normal(availableProcessors = 1).maxReloadConcurrency)
         assertEquals(2, WorkerResourceBudget.normal(availableProcessors = 2).maxReloadConcurrency)
         assertEquals(4, WorkerResourceBudget.normal(availableProcessors = 4).maxReloadConcurrency)
-        assertEquals(6, WorkerResourceBudget.normal(availableProcessors = 6).maxReloadConcurrency)
-        assertEquals(6, WorkerResourceBudget.normal(availableProcessors = 16).maxReloadConcurrency)
+        assertEquals(4, WorkerResourceBudget.normal(availableProcessors = 6).maxReloadConcurrency)
+        assertEquals(4, WorkerResourceBudget.normal(availableProcessors = 16).maxReloadConcurrency)
 
         val dataDir = File(tempDir, "worker")
         val tmpDir = File(dataDir, "tmp")
@@ -413,9 +413,9 @@ class IsolatedHostOptimizationTest {
             budget = lowEndBudget,
             extraJvmArgs = "-Xmx512m,-XX:+PrintFlagsFinal",
         )
-        assertTrue(lowEndOpts.containsAll(listOf("-Xms16m", "-Xmx384m", "-XX:MaxMetaspaceSize=192m", "-Xss1m", "-XX:+UseSerialGC", "-XX:MaxHeapFreeRatio=20", "-XX:MinHeapFreeRatio=5")))
+        assertTrue(lowEndOpts.containsAll(listOf("-Xms16m", "-Xmx${lowEndBudget.maxHeapMb}m", "-XX:MaxMetaspaceSize=${lowEndBudget.maxMetaspaceMb}m", "-Xss1m", "-XX:+UseSerialGC", "-XX:MaxHeapFreeRatio=20", "-XX:MinHeapFreeRatio=5")))
         // -Dcloudstream.workerjvm overrides must appear AFTER profile flags so they win
-        assertTrue(lowEndOpts.indexOf("-Xmx512m") > lowEndOpts.indexOf("-Xmx384m"), "workerjvm override must follow profile flags")
+        assertTrue(lowEndOpts.indexOf("-Xmx512m") > lowEndOpts.indexOf("-Xmx${lowEndBudget.maxHeapMb}m"), "workerjvm override must follow profile flags")
         assertTrue(lowEndOpts.indexOf("-XX:+PrintFlagsFinal") < lowEndOpts.indexOf("-cp"), "workerjvm override must precede -cp")
 
         val normalOpts = IsolatedHost.buildWorkerJvmOptions(
@@ -427,7 +427,7 @@ class IsolatedHostOptimizationTest {
             budget = normalBudget,
             extraJvmArgs = null,
         )
-        assertTrue(normalOpts.containsAll(listOf("-Xms64m", "-Xmx768m", "-XX:MaxMetaspaceSize=384m", "-Xss2m", "-XX:+UseSerialGC", "-XX:MaxHeapFreeRatio=30", "-XX:MinHeapFreeRatio=10")))
+        assertTrue(normalOpts.containsAll(listOf("-Xms32m", "-Xmx512m", "-XX:MaxMetaspaceSize=256m", "-Xss1m", "-XX:+UseSerialGC", "-XX:MaxHeapFreeRatio=20", "-XX:MinHeapFreeRatio=10")))
     }
 
     @Test
@@ -440,8 +440,8 @@ class IsolatedHostOptimizationTest {
 
             setPerformanceMode(PerformanceMode.Full)
             IsolatedHost.onPerformanceModeChanged(Appearance.light)
-            assertEquals(300_000L, IsolatedHost.idleTimeoutMs)
-            assertEquals(60_000L, IsolatedHost.playbackIdleTimeoutMs)
+            assertEquals(60_000L, IsolatedHost.idleTimeoutMs)
+            assertEquals(30_000L, IsolatedHost.playbackIdleTimeoutMs)
 
             // Transition Full -> Light updates idle timeouts immediately
             setPerformanceMode(PerformanceMode.Light)
@@ -457,9 +457,9 @@ class IsolatedHostOptimizationTest {
 
             // Transition Light -> Smooth restores normal idle timeouts immediately
             setPerformanceMode(PerformanceMode.Smooth)
-            assertEquals(300_000L, IsolatedHost.idleTimeoutMs)
-            assertEquals(60_000L, IsolatedHost.playbackIdleTimeoutMs)
-            assertEquals(60_000L, IsolatedHost.effectiveIdleTimeoutMs())
+            assertEquals(60_000L, IsolatedHost.idleTimeoutMs)
+            assertEquals(30_000L, IsolatedHost.playbackIdleTimeoutMs)
+            assertEquals(30_000L, IsolatedHost.effectiveIdleTimeoutMs())
 
             // System property overrides take precedence over low-end budget defaults
             System.setProperty("cloudstream.worker.idleMs", "42000")

@@ -138,9 +138,11 @@ class HomeLayoutCacheTest {
             }
         })
         val original = Appearance.homeBanner
+        val originalPerformance = Appearance.performance
         val scope = VmScope()
         try {
             Appearance.homeBanner = true
+            Appearance.performance = com.lagradost.desktop.platform.PerformanceMode.Full
             val vm = scope.get<HomeViewModel>()
             fun slides() = (vm.preview.value as? Resource.Success)?.value?.second.orEmpty()
             vm.loadAndCancel(provider.name).join()
@@ -157,15 +159,16 @@ class HomeLayoutCacheTest {
                 }
                 val first = slides().firstOrNull()
                 release.complete(Unit)
-                while (slides().size != 8) delay(10)
+                while (slides().size != 3) delay(10)
                 if (first != null) assertEquals(first.url, slides().first().url)
-                assertEquals(8, details.size)
-                assertEquals(8, details.toSet().size)
+                assertEquals(3, details.size)
+                assertEquals(3, details.toSet().size)
             }
         } finally {
             release.complete(Unit)
             scope.clear()
             Appearance.homeBanner = original
+            Appearance.performance = originalPerformance
         }
     }
 
@@ -196,9 +199,11 @@ class HomeLayoutCacheTest {
             }
         })
         val original = Appearance.homeBanner
+        val originalPerformance = Appearance.performance
         val scope = VmScope()
         try {
             Appearance.homeBanner = true
+            Appearance.performance = com.lagradost.desktop.platform.PerformanceMode.Full
             val vm = scope.get<HomeViewModel>()
             fun slides() = (vm.preview.value as? Resource.Success)?.value?.second.orEmpty()
             vm.loadAndCancel(provider.name).join()
@@ -214,6 +219,7 @@ class HomeLayoutCacheTest {
             release.complete(Unit)
             scope.clear()
             Appearance.homeBanner = original
+            Appearance.performance = originalPerformance
         }
     }
 
@@ -236,9 +242,11 @@ class HomeLayoutCacheTest {
             }
         })
         val original = Appearance.homeBanner
+        val originalPerformance = Appearance.performance
         val scope = VmScope()
         try {
             Appearance.homeBanner = false
+            Appearance.performance = com.lagradost.desktop.platform.PerformanceMode.Full
             val vm = scope.get<HomeViewModel>()
             for (label in listOf("Previous", "Current")) {
                 vm.loadAndCancel(provider(label).name).join()
@@ -260,6 +268,7 @@ class HomeLayoutCacheTest {
         } finally {
             scope.clear()
             Appearance.homeBanner = original
+            Appearance.performance = originalPerformance
         }
     }
 

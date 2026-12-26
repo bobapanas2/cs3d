@@ -32,12 +32,12 @@ class ImageModuleCoilTest {
     }
 
     @Test
-    fun `buildMemoryCache sizes tiers to 64, 160, and 512 MB`() {
+    fun `buildMemoryCache sizes tiers to 32, 160, and 512 MB`() {
         val lowEnd = ImageLoader.buildMemoryCache(
             lightAtStart = true,
             highPerformanceAtStart = false,
         )
-        assertEquals(64L * 1024 * 1024, lowEnd.maxSize)
+        assertEquals(32L * 1024 * 1024, lowEnd.maxSize)
 
         val normal = ImageLoader.buildMemoryCache(
             lightAtStart = false,
@@ -58,7 +58,7 @@ class ImageModuleCoilTest {
             lightAtStart = true,
             highPerformanceAtStart = true,
         )
-        assertEquals(64L * 1024 * 1024, cache.maxSize)
+        assertEquals(32L * 1024 * 1024, cache.maxSize)
     }
 
     @Test
@@ -67,7 +67,7 @@ class ImageModuleCoilTest {
             lightAtStart = true,
             highPerformanceAtStart = false,
         )
-        val entrySize = 30L * 1024 * 1024
+        val entrySize = 12L * 1024 * 1024
         val keyA = MemoryCache.Key("poster-a")
         val keyB = MemoryCache.Key("poster-b")
         val keyC = MemoryCache.Key("poster-c")
@@ -86,7 +86,7 @@ class ImageModuleCoilTest {
         // Touch A so B becomes the least-recently-used entry
         assertNotNull(cache[keyA])
 
-        // Inserting C (30 MB) exceeds the 64 MB cap and evicts LRU entry B from the strong cache
+        // Inserting C (12 MB) exceeds the 32 MB cap and evicts LRU entry B from the strong cache
         cache[keyC] = MemoryCache.Value(FakeImage(size = entrySize))
         assertEquals(entrySize * 2, cache.size)
 
@@ -104,7 +104,7 @@ class ImageModuleCoilTest {
             val memoryCache = assertNotNull(loader.memoryCache)
             assertTrue(
                 memoryCache.maxSize in setOf(
-                    64L * 1024 * 1024,
+                    32L * 1024 * 1024,
                     160L * 1024 * 1024,
                     512L * 1024 * 1024,
                 ),
@@ -135,11 +135,11 @@ class ImageModuleCoilTest {
         }
         assertEquals(entrySize * 5, cache.size)
 
-        // Switching to Light immediately lowers maxSize to 64 MB and trims excess entries
+        // Switching to Light immediately lowers maxSize to 32 MB and trims excess entries
         ImageLoader.configureMemoryCache(cache, light = true, highPerformance = false)
         assertEquals(ImageLoader.LIGHT_MEMORY_CACHE_BYTES, cache.maxSize)
-        assertTrue(cache.size <= ImageLoader.LIGHT_MEMORY_CACHE_BYTES, "Expected size <= 64 MB, got ${cache.size}")
-        assertEquals(entrySize * 2, cache.size)
+        assertTrue(cache.size <= ImageLoader.LIGHT_MEMORY_CACHE_BYTES, "Expected size <= 32 MB, got ${cache.size}")
+        assertEquals(entrySize, cache.size)
 
         // Light takes priority over highPerformance
         ImageLoader.configureMemoryCache(cache, light = true, highPerformance = true)
