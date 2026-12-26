@@ -315,6 +315,8 @@ class BackupUtilsTest {
             }
         }
         assertNull(BackupUtils.readBackupText(big))
+    }
+
     @Test
     fun secretsAreNeitherExportedNorRestored() {
         val ctx = AndroidRuntime.context
