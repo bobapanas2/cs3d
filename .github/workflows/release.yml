@@ -6,25 +6,15 @@ on:
       version:
         description: "Release version (e.g. 1.0.3)"
         required: false
-      require_secrets:
-        description: "Fail build if API secrets (Trakt/MDL/SIMKL/MAL/AniList) are missing"
-        type: boolean
-        required: false
-        default: false
 
+# No API secrets are supplied to the build: Boba carries no key or client secret of its own and none from upstream.
+# Users enter their own keys in Settings > Accounts & security > Sign-in keys.
 permissions:
   contents: read
 
 jobs:
   package:
     runs-on: windows-latest
-    env:
-      TRAKT_CLIENT_ID: ${{ secrets.TRAKT_CLIENT_ID }}
-      MDL_API_KEY: ${{ secrets.MDL_API_KEY }}
-      SIMKL_CLIENT_ID: ${{ secrets.SIMKL_CLIENT_ID }}
-      SIMKL_CLIENT_SECRET: ${{ secrets.SIMKL_CLIENT_SECRET }}
-      MAL_KEY: ${{ secrets.MAL_KEY }}
-      ANILIST_KEY: ${{ secrets.ANILIST_KEY }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -41,7 +31,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Build MSI installer and Portable ZIP
-        run: ./gradlew :app:installerMsi :app:portableZip ${{ inputs.require_secrets && '-PrequireSecrets=true' || '' }} --no-daemon
+        run: ./gradlew :app:installerMsi :app:portableZip --no-daemon
 
       - name: Verify bundled license and native notices
         shell: pwsh
@@ -53,7 +43,7 @@ jobs:
             "app/resources/vulkan-1.NOTICE.txt"
           )
 
-          foreach ($dir in @("dist/CloudStream-Portable", "app/build/installer/CloudStream")) {
+          foreach ($dir in @("dist/Boba-Cloudstream-Portable", "app/build/installer/Boba Cloudstream")) {
             if (-not (Test-Path $dir -PathType Container)) {
               throw "Expected output directory missing: $dir"
             }
@@ -65,7 +55,7 @@ jobs:
             }
           }
 
-          $zips = @(Get-ChildItem "dist/release/CloudStream-*-windows-x64-portable.zip" -ErrorAction SilentlyContinue)
+          $zips = @(Get-ChildItem "dist/release/Boba-Cloudstream-*-windows-x64-portable.zip" -ErrorAction SilentlyContinue)
           if ($zips.Count -eq 0) {
             throw "Expected portable ZIP archive missing in dist/release/"
           }
@@ -109,7 +99,7 @@ jobs:
       - name: Upload release installers
         uses: actions/upload-artifact@v4
         with:
-          name: CloudStream-Windows-Release
+          name: Boba-Cloudstream-Release
           path: |
             dist/release/*.exe
             dist/release/*.msi
@@ -117,13 +107,6 @@ jobs:
 
   package-linux:
     runs-on: ubuntu-latest
-    env:
-      TRAKT_CLIENT_ID: ${{ secrets.TRAKT_CLIENT_ID }}
-      MDL_API_KEY: ${{ secrets.MDL_API_KEY }}
-      SIMKL_CLIENT_ID: ${{ secrets.SIMKL_CLIENT_ID }}
-      SIMKL_CLIENT_SECRET: ${{ secrets.SIMKL_CLIENT_SECRET }}
-      MAL_KEY: ${{ secrets.MAL_KEY }}
-      ANILIST_KEY: ${{ secrets.ANILIST_KEY }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -138,7 +121,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Build Linux tar.gz bundle
-        run: ./gradlew :app:linuxTar ${{ inputs.require_secrets && '-PrequireSecrets=true' || '' }} --no-daemon
+        run: ./gradlew :app:linuxTar --no-daemon
 
       - name: Print SHA-256 checksums
         run: sha256sum dist/release/*.tar.gz
@@ -146,5 +129,5 @@ jobs:
       - name: Upload Linux release bundle
         uses: actions/upload-artifact@v4
         with:
-          name: CloudStream-Linux-Release
+          name: Boba-Cloudstream-Linux-Release
           path: dist/release/*.tar.gz

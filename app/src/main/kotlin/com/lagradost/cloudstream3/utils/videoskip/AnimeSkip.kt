@@ -32,7 +32,8 @@ class AnimeSkipAuth : AuthAPI() {
     override val idPrefix = "anime-skip"
     override val hasInApp = true
     override val createAccountUrl = "https://anime-skip.com/account"
-    val baseClientId = "as1JgiMbW4wKfmTLWXS79iTDQFll76pk"
+    /** The user's own AnimeSkip client ID (Sign-in keys); this build carries none, and none from upstream */
+    val baseClientId: String get() = com.lagradost.cloudstream3.syncproviders.ApiKeys.animeSkipClientId
     fun md5(input: String): String {
         val md = MessageDigest.getInstance("MD5")
         return BigInteger(1, md.digest(input.toByteArray())).toString(16).padStart(32, '0')
@@ -95,6 +96,7 @@ class AnimeSkipAuth : AuthAPI() {
     }
 
     override suspend fun login(form: AuthLoginResponse): AuthToken? {
+        if (baseClientId.isBlank()) throw ErrorLoadingException("AnimeSkip sign-in needs your own client ID: add one in Settings > Accounts & security > Sign-in keys.")
         val hash = md5(form.password ?: return null)
         val emailOrUserName = form.email ?: form.username ?: return null
 
@@ -166,7 +168,6 @@ class AnimeSkip : SkipAPI() {
     override val supportedTypes: Set<TvType> = setOf(TvType.Anime, TvType.OVA)
 
     val auth = PlainAuthRepo(animeSkipApi)
-    //val clientId = "ZGfO0sMF3eCwLYf8yMSCJjlynwNGRXWE"
 
     companion object {
         const val MIN_LENGTH: Int = 4

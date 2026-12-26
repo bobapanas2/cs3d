@@ -6,7 +6,7 @@ import com.lagradost.cloudstream3.BuildConfig
  * What the app says about itself and where its people are. New versions come from the GitHub releases of [REPO]; the updater
  * (update/UpdateCheck.kt) downloads and installs them from there.
  *
- * Boba Cloudstream Windows is a public fork of CS3D ([UPSTREAM_REPO_URL]), which is built on CloudStream. The fork keeps the
+ * Boba Cloudstream is a public fork of CS3D ([UPSTREAM_REPO_URL]), which is built on CloudStream. The fork keeps the
  * upstream credits, the GPL-3.0 license and the TMDB disclaimer; it is not an official release of CS3D or CloudStream. The
  * updater must only ever point at the fork ([REPO]), never at upstream, or the app would update itself into plain CS3D.
  */
@@ -18,9 +18,9 @@ object AppInfo {
     /** CS3D upstream, kept for credit in About; never used by the updater */
     const val UPSTREAM_REPO_URL = "https://github.com/lelouchcodes11/cs3d"
 
-    /** The product name with its system: "Boba Cloudstream Windows", or "Linux"/"macOS" on the other builds */
+    /** The product name with its system: "Boba Cloudstream", or "Linux"/"macOS" on the other builds */
     val productName: String = when {
-        DesktopPlatform.isWindows -> "Boba Cloudstream Windows"
+        DesktopPlatform.isWindows -> "Boba Cloudstream"
         DesktopPlatform.isMac -> "Boba Cloudstream macOS"
         else -> "Boba Cloudstream Linux"
     }

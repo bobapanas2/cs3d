@@ -158,12 +158,16 @@ object RemoteBrowserHost {
                 val isData = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     validateLoad(url, b.hasNonNull("post"))
                 }
+                // the app's browser is lent only for the extension's own sites (see ExtensionAccessPolicy):
+                // a page of another site would carry that site's login cookies back to the extension
+                if (!isData && url != "about:blank") requireOwnSite(page, url)
                 onMain { load(page, b, url, isData) }
                 null
             }
             "loadData" -> {
                 val base = b.get("base")?.asText().orEmpty()
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { requireWeb(base) }
+                if (base != "about:blank") requireOwnSite(page, base)
                 onMain { loadData(page, b, base) }
                 null
             }
@@ -443,13 +447,35 @@ object RemoteBrowserHost {
     private fun state(view: WebView, url: String?): ObjectNode =
         mapper.createObjectNode().put("url", view.getUrl() ?: url).put("back", view.canGoBack()).put("forward", view.canGoForward()).put("title", view.getTitle()).put("ua", view.getSettings().getUserAgentString())
 
-    private fun requestNode(r: WebResourceRequest): ObjectNode =
-        mapper.createObjectNode().put("url", r.url.toString()).put("method", r.method).put("main", r.isForMainFrame).put("redirect", r.isRedirect).put("gesture", r.hasGesture())
-            .also { n -> n.set<JsonNode>("headers", mapper.valueToTree(r.requestHeaders.entries.take(60).associate { it.key to it.value.take(2_000) })) }
+    /** A page of the app's browser may be opened only for the extension's own sites (see [ExtensionAccessPolicy]) */
+    private fun requireOwnSite(page: Page, url: String) {
+        val host = ExtensionAccessPolicy.hostOf(url)
+        // the loopback page of the tests is allowed the same way the private-network guard allows it there
+        if (host != null && host in com.lagradost.desktop.runtime.web.PrivateNetworkGuard.testAllowedHosts) return
+        require(host != null && ExtensionAccessPolicy.hostAllowed(host, IsolatedHost.registeredHostsOf(page.path))) {
+            "${host ?: url} is not a site of this extension; the app's browser is only lent for the extension's own sites"
+        }
+    }
 
-    private fun cookiesFor(url: String?): JsonNode {
+    private fun requestNode(page: Page, r: WebResourceRequest): ObjectNode =
+        mapper.createObjectNode().put("url", r.url.toString()).put("method", r.method).put("main", r.isForMainFrame).put("redirect", r.isRedirect).put("gesture", r.hasGesture())
+            .also { n ->
+                // a request that wandered to another site does not hand its credentials over with it
+                val ownSite = ExtensionAccessPolicy.hostAllowed(r.url.host, IsolatedHost.registeredHostsOf(page.path))
+                val headers = r.requestHeaders.entries.take(60)
+                    .filter { ownSite || !(it.key.equals("Cookie", true) || it.key.equals("Authorization", true)) }
+                    .associate { it.key to it.value.take(2_000) }
+                n.set<JsonNode>("headers", mapper.valueToTree(headers))
+            }
+
+    private fun cookiesFor(page: Page, url: String?): JsonNode {
         val site = url?.let { host(it) } ?: return mapper.createArrayNode()
-        return mapper.valueToTree(WebCookies.all().filter { c -> val d = c.domain.trimStart('.').lowercase(); site == d || site.endsWith(".$d") })
+        val own = IsolatedHost.registeredHostsOf(page.path)
+        // only the clearance of an opened page and the cookies of the extension's own site go back
+        return mapper.valueToTree(WebCookies.all().filter { c ->
+            val d = c.domain.trimStart('.').lowercase()
+            (site == d || site.endsWith(".$d")) && ExtensionAccessPolicy.cookieMayReturn(c.name, c.domain, own)
+        })
     }
 
     private fun forwardClient(page: Page) = object : WebViewClient() {
@@ -467,7 +493,7 @@ object RemoteBrowserHost {
                 if (target != null) runCatching { WebCookies.freshHeader(target) }
                 val hosts = listOfNotNull(target?.let { host(it) }).distinct()
                 node.set<JsonNode>("hosts", mapper.valueToTree(hosts))
-                node.set<JsonNode>("cookies", cookiesFor(target))
+                node.set<JsonNode>("cookies", cookiesFor(page, target))
                 page.ask("finished", node, 15_000)
             }
         }
@@ -477,11 +503,11 @@ object RemoteBrowserHost {
         }
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-            page.send("error", requestNode(request).put("code", error.getErrorCode()).put("description", error.getDescription().toString().take(300)))
+            page.send("error", requestNode(page, request).put("code", error.getErrorCode()).put("description", error.getDescription().toString().take(300)))
         }
 
         override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
-            if (page.flags.httpError) page.send("httpError", requestNode(request).put("status", errorResponse.getStatusCode()).put("reason", errorResponse.getReasonPhrase()).put("mime", errorResponse.getMimeType()))
+            if (page.flags.httpError) page.send("httpError", requestNode(page, request).put("status", errorResponse.getStatusCode()).put("reason", errorResponse.getReasonPhrase()).put("mime", errorResponse.getMimeType()))
         }
 
         override fun onLoadResource(view: WebView?, url: String?) {
@@ -491,7 +517,7 @@ object RemoteBrowserHost {
         // called by the page's engine on its own threads: the answer is waited for, briefly
         override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
             if (request == null || (!page.flags.intercept && !page.flags.serviceWorker)) return null
-            val r = page.ask("intercept", requestNode(request), 4_000) ?: return null
+            val r = page.ask("intercept", requestNode(page, request), 4_000) ?: return null
             val body = runCatching { Base64.getDecoder().decode(r.get("body")?.asText().orEmpty()) }.getOrDefault(ByteArray(0))
             val headers = HashMap<String, String>()
             r.get("headers")?.fields()?.forEach { (k, v) -> headers[k] = v.asText() }
@@ -500,7 +526,7 @@ object RemoteBrowserHost {
 
         override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
             if (request == null || !page.flags.override) return false
-            return page.ask("override", requestNode(request), 3_000)?.get("v")?.asBoolean() == true
+            return page.ask("override", requestNode(page, request), 3_000)?.get("v")?.asBoolean() == true
         }
     }
 

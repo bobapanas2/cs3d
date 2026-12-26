@@ -11,10 +11,13 @@ import java.io.File
 
 /**
  * Tracks preference keys written by extension code (loaded via [BaseDexClassLoader]) in the main app process,
- * such as API tokens, cookies, or login keys saved from an extension's settings page ([Isolation.openSettings]).
+ * such as API tokens or login keys an extension that runs in the app saved for itself.
  *
  * Registered keys are allowlisted for sandbox settings sync ([IsolatedHost.settingsSnapshot]) while strict
  * app-reserved prefixes and names remain unconditionally blocked so app secrets never enter the sandbox.
+ * Each key also remembers which extension wrote it, when that is known: a key of an extension that runs in the
+ * app (trusted) is then kept out of the sandbox entirely, and in the worker only its owner may read it back.
+ * Keys registered before owners were recorded have no owner and keep their old treatment.
  */
 object ExtensionKeyRegistry {
     private const val TAG = "ExtensionKeyRegistry"
@@ -55,6 +58,8 @@ object ExtensionKeyRegistry {
     private val walker: StackWalker = StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE)
     private val lock = Any()
     private val keys = HashMap<String, MutableSet<String>>()
+    /** store -> key -> the file of the extension that wrote it (absent: written before owners were recorded, or by a settings session) */
+    private val owners = HashMap<String, MutableMap<String, String>>()
     private var loadedFile: File? = null
 
     /** Monotonic counter bumped only when a preference write could affect the sandbox settings snapshot (skips watch-position & desktop_* writes). */
@@ -88,11 +93,18 @@ object ExtensionKeyRegistry {
         keys[store]?.toSet().orEmpty()
     }
 
+    /** Which extension file wrote each registered key of [store], for the keys whose writer is known. */
+    internal fun keyOwners(store: String): Map<String, String> = synchronized(lock) {
+        ensureLoadedLocked()
+        owners[store]?.toMap().orEmpty()
+    }
+
     /** Clears all registered keys in memory and deletes the persisted registry file (e.g. on Erase all data). */
     fun clear() {
         com.lagradost.desktop.sandbox.SandboxGate.run(java.util.function.Supplier {
             synchronized(lock) {
                 keys.clear()
+                owners.clear()
                 val file = registryFile()
                 loadedFile = file
                 runCatching { file?.delete() }
@@ -104,10 +116,16 @@ object ExtensionKeyRegistry {
     internal fun reload() {
         synchronized(lock) {
             keys.clear()
+            owners.clear()
             loadedFile = null
             ensureLoadedLocked()
         }
     }
+
+    /** The file of the extension whose code is on the stack (the first dex class loader), or null when no extension is writing */
+    private fun writerExtension(): String? = walker.walk { frames ->
+        frames.map { it.declaringClass.classLoader }.filter { it is BaseDexClassLoader }.findFirst().orElse(null)
+    }?.let { com.lagradost.cloudstream3.plugins.PluginManager.pluginFileOfLoader(it) }
 
     private fun isExtensionOnStack(): Boolean = walker.walk { frames ->
         frames.anyMatch { it.declaringClass.classLoader is BaseDexClassLoader }
@@ -135,29 +153,40 @@ object ExtensionKeyRegistry {
         syncRelevantEpoch.incrementAndGet()
 
         val inSettingsSession = isActiveSettingsSessionUiCommit()
-        if (!inSettingsSession && !isExtensionOnStack()) return
+        val writer = writerExtension()
+        // an extension whose file is unknown still registers its keys; only the owner record needs the file
+        if (!inSettingsSession && writer == null && !isExtensionOnStack()) return
 
         var registryChanged = false
         var shouldSync = false
         synchronized(lock) {
             ensureLoadedLocked()
             val set = keys.getOrPut(store) { LinkedHashSet() }
+            val storeOwners = owners.getOrPut(store) { HashMap() }
             if (cleared) {
                 if (set.isNotEmpty()) {
                     set.clear()
+                    registryChanged = true
+                }
+                if (storeOwners.isNotEmpty()) {
+                    storeOwners.clear()
                     registryChanged = true
                 }
                 shouldSync = true
             }
             for (k in candidateRemovals) {
                 if (set.remove(k)) registryChanged = true
+                if (storeOwners.remove(k) != null) registryChanged = true
                 shouldSync = true
             }
             for (k in candidatePuts) {
                 if (set.add(k)) registryChanged = true
+                // remember whose key this is, so it is synced only for that extension and read back only by it
+                if (writer != null && storeOwners.put(k, writer) != writer) registryChanged = true
                 shouldSync = true
             }
             if (set.isEmpty()) keys.remove(store)
+            if (storeOwners.isEmpty()) owners.remove(store)
             if (registryChanged) saveLocked()
         }
         if (shouldSync && !Isolation.isSettingsSessionActive()) {
@@ -175,20 +204,32 @@ object ExtensionKeyRegistry {
             val file = registryFile() ?: return@Supplier
             if (loadedFile == file) return@Supplier
             keys.clear()
+            owners.clear()
             loadedFile = file
             if (!file.isFile) return@Supplier
             runCatching {
                 val tree = mapper.readTree(file)
                 if (tree != null && tree.isObject) {
                     tree.properties().forEach { (store, node) ->
-                        if (store in TRACKED_STORES && node.isArray) {
-                            val set = LinkedHashSet<String>()
-                            node.forEach { el ->
+                        if (store !in TRACKED_STORES) return@forEach
+                        val set = LinkedHashSet<String>()
+                        val storeOwners = HashMap<String, String>()
+                        when {
+                            // the current shape: key -> the extension file that wrote it (null when unknown)
+                            node.isObject -> node.properties().forEach { (k, owner) ->
+                                if (!isAppReserved(k)) {
+                                    set.add(k)
+                                    owner?.takeIf { !it.isNull }?.asText()?.takeIf { it.isNotBlank() }?.let { storeOwners[k] = it }
+                                }
+                            }
+                            // the earlier shape: a plain list of keys, owners unknown
+                            node.isArray -> node.forEach { el ->
                                 val k = el.asText()
                                 if (!isAppReserved(k)) set.add(k)
                             }
-                            if (set.isNotEmpty()) keys[store] = set
                         }
+                        if (set.isNotEmpty()) keys[store] = set
+                        if (storeOwners.isNotEmpty()) owners[store] = storeOwners
                     }
                 }
             }.onFailure { Log.w(TAG, "could not read extension key registry: ${it.message}") }
@@ -204,9 +245,12 @@ object ExtensionKeyRegistry {
                 val root = mapper.createObjectNode()
                 for ((store, set) in keys) {
                     if (set.isEmpty()) continue
-                    val arr = mapper.createArrayNode()
-                    set.sorted().forEach { arr.add(it) }
-                    root.set<JsonNode>(store, arr)
+                    val node = mapper.createObjectNode()
+                    set.sorted().forEach { k ->
+                        val owner = owners[store]?.get(k)
+                        if (owner != null) node.put(k, owner) else node.putNull(k)
+                    }
+                    root.set<JsonNode>(store, node)
                 }
                 val tmp = File(file.path + ".tmp")
                 tmp.writeText(mapper.writeValueAsString(root), Charsets.UTF_8)

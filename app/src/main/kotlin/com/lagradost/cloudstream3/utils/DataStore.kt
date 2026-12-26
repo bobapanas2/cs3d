@@ -176,6 +176,8 @@ object DataStore {
         }
     }
 
+    // Sensitive values (auth tokens, sign-in client secrets, add-on/IPTV configuration) are encrypted at rest by
+    // SharedPreferencesImpl before they reach disk; reads through getKey/getString decrypt them transparently.
     fun <T> Context.setKey(path: String, value: T) {
         try {
             getSharedPrefs().edit {

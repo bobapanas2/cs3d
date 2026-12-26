@@ -12,7 +12,6 @@ import java.util.concurrent.TimeUnit
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
-import java.util.Properties
 import javax.xml.parsers.DocumentBuilderFactory
 
 plugins {
@@ -953,34 +952,9 @@ abstract class GenerateBuildConfig : DefaultTask() {
     }
 }
 
-val localProps = Properties().apply {
-    val f = rootProject.file("local.properties")
-    if (f.exists()) f.inputStream().use { load(it) }
-}
-
-val requireSecrets = providers.gradleProperty("requireSecrets")
-    .map { it.equals("true", ignoreCase = true) }
-    .getOrElse(false)
-
-fun secret(env: String, prop: String): String {
-    val raw = System.getenv(env)?.trim()?.takeIf { it.isNotEmpty() }
-        ?: localProps.getProperty(prop)?.trim()?.takeIf { it.isNotEmpty() }
-    val valid = raw?.takeUnless { it.equals("null", ignoreCase = true) }
-    if (valid == null) {
-        if (requireSecrets) {
-            throw GradleException(
-                "Missing required secret: set environment variable '$env' or local.properties key '$prop' (enforced by -PrequireSecrets=true)"
-            )
-        }
-        return ""
-    }
-    return valid.replace("\\", "\\\\").replace("\"", "\\\"")
-}
-
-val simklClientIdSecret = secret("SIMKL_CLIENT_ID", "simkl.id")
-val simklClientSecret = secret("SIMKL_CLIENT_SECRET", "simkl.secret")
-val malKeySecret = secret("MAL_KEY", "mal.key")
-val anilistKeySecret = secret("ANILIST_KEY", "anilist.key")
+// No API key or client secret is baked into this build, and none is taken from upstream: users enter their own in
+// Settings > Accounts & security > Sign-in keys. The BuildConfig fields below stay (extensions may read them) but
+// are always empty, so a build can never silently spend somebody else's quota.
 
 /**
  * Copies [app/src/shims/AndroidPropertyShims.kt.tmpl] into every package under
@@ -1039,10 +1013,10 @@ val generateBuildConfig = tasks.register<GenerateBuildConfig>("generateBuildConf
             "VERSION_NAME" to "String \$NAME = \"$appVersion\"",
             "DESKTOP_VERSION" to "String \$NAME = \"$desktopVersion\"",
             "BUILD_DATE" to "long \$NAME = ${System.currentTimeMillis() / 86_400_000L * 86_400_000L}L",
-            "SIMKL_CLIENT_ID" to "String \$NAME = \"$simklClientIdSecret\"",
-            "SIMKL_CLIENT_SECRET" to "String \$NAME = \"$simklClientSecret\"",
-            "MAL_KEY" to "String \$NAME = \"$malKeySecret\"",
-            "ANILIST_KEY" to "String \$NAME = \"$anilistKeySecret\"",
+            "SIMKL_CLIENT_ID" to "String \$NAME = \"\"",
+            "SIMKL_CLIENT_SECRET" to "String \$NAME = \"\"",
+            "MAL_KEY" to "String \$NAME = \"\"",
+            "ANILIST_KEY" to "String \$NAME = \"\"",
         )
     )
     out.set(layout.buildDirectory.dir("generated/buildConfig/java"))
@@ -1422,14 +1396,14 @@ compose.desktop {
             targetFormats(TargetFormat.Msi, TargetFormat.Exe, TargetFormat.Deb, TargetFormat.Dmg)
             packageName = "Boba Cloudstream"
             packageVersion = desktopNumericVersion
-            description = "Boba Cloudstream Windows \u2014 fork publik berbasis CS3D dan CloudStream (GPL-3.0), bukan rilis resmi"
+            description = "Boba Cloudstream \u2014 fork publik berbasis CS3D dan CloudStream (GPL-3.0), bukan rilis resmi"
             vendor = "Boba Cloudstream"
             modules("java.sql", "java.naming", "jdk.unsupported", "jdk.crypto.ec", "java.management", "jdk.management", "java.net.http", "jdk.accessibility", "jdk.httpserver", "jdk.localedata", "jdk.charsets")
             // Windows certificate store (TrustStore reads it); the module exists only in a Windows JDK
             if (System.getProperty("os.name").lowercase().contains("win")) modules("jdk.crypto.mscapi")
             windows {
                 iconFile.set(project.file("src/main/icons/icon.ico"))
-                menuGroup = "Boba Cloudstream Windows"
+                menuGroup = "Boba Cloudstream"
                 shortcut = true
                 dirChooser = true
                 perUserInstall = true
@@ -1625,13 +1599,13 @@ tasks.matching { it.name == "createDistributable" || it.name == "prepareAppResou
     inputs.dir(layout.projectDirectory.dir("native"))
 }
 
-// Portable build: ./gradlew :app:portableDist -> dist/Boba-Cloudstream-Windows-Portable/Boba Cloudstream.exe
+// Portable build: ./gradlew :app:portableDist -> dist/Boba-Cloudstream-Portable/Boba Cloudstream.exe
 // Nothing to install; because of portable.txt everything the app stores goes to the data folder next to the exe.
 tasks.register<Copy>("portableDist") {
     group = "distribution"
-    description = "Portable app folder (no installer) in dist/Boba-Cloudstream-Windows-Portable"
+    description = "Portable app folder (no installer) in dist/Boba-Cloudstream-Portable"
     dependsOn("createDistributable")
-    val target = rootProject.layout.projectDirectory.dir("dist/Boba-Cloudstream-Windows-Portable")
+    val target = rootProject.layout.projectDirectory.dir("dist/Boba-Cloudstream-Portable")
     from(layout.buildDirectory.dir("compose/binaries/main/app/Boba Cloudstream"))
     from("src/main/splash") { into("app") }
     from(rootProject.layout.projectDirectory.file("LICENSE"))
@@ -1642,7 +1616,7 @@ tasks.register<Copy>("portableDist") {
     }
     doLast {
         target.file("portable.txt").asFile.writeText(
-            "Boba Cloudstream Windows portable mode.\r\n" +
+            "Boba Cloudstream portable mode.\r\n" +
                 "While this file (or a data folder) is next to Boba Cloudstream.exe, settings, extensions and caches are kept in the data folder here.\r\n" +
                 "Move or copy this whole folder to take everything with you; delete it to remove everything.\r\n",
         )
@@ -1653,15 +1627,15 @@ tasks.register<Copy>("portableDist") {
     }
 }
 
-// Portable zip of a release: ./gradlew :app:portableZip -> dist/release/Boba-Cloudstream-Windows-<version>-windows-x64-portable.zip
+// Portable zip of a release: ./gradlew :app:portableZip -> dist/release/Boba-Cloudstream-<version>-windows-x64-portable.zip
 // The folder of portableDist without a data folder. The in-app updater of a portable copy downloads this file (`*portable*.zip`) and unpacks
 // it over `app` and `runtime`; a release should carry it next to the MSI and the setup program (tools/installer/cloudstream.iss).
 tasks.register<Zip>("portableZip") {
     group = "distribution"
     description = "Portable zip of a release in dist/release (no data folder)"
     dependsOn("portableDist")
-    from(rootProject.layout.projectDirectory.dir("dist/Boba-Cloudstream-Windows-Portable")) { exclude("data", "data/**") }
-    archiveFileName.set("Boba-Cloudstream-Windows-$desktopVersion-windows-x64-portable.zip")
+    from(rootProject.layout.projectDirectory.dir("dist/Boba-Cloudstream-Portable")) { exclude("data", "data/**") }
+    archiveFileName.set("Boba-Cloudstream-$desktopVersion-windows-x64-portable.zip")
     destinationDirectory.set(rootProject.layout.projectDirectory.dir("dist/release"))
 }
 
@@ -1686,11 +1660,11 @@ tasks.register<Tar>("linuxTar") {
     destinationDirectory.set(rootProject.layout.projectDirectory.dir("dist/release"))
 }
 
-// Staged installer app image: ./gradlew :app:installerImage -> app/build/installer/Boba Cloudstream Windows
+// Staged installer app image: ./gradlew :app:installerImage -> app/build/installer/Boba Cloudstream
 // The compressed, CDS-trained app image (without portable.txt) shared by both Inno Setup (-setup.exe) and installerMsi (.msi).
 tasks.register("installerImage") {
     group = "distribution"
-    description = "Staged Windows installer app image in app/build/installer/Boba Cloudstream Windows"
+    description = "Staged Windows installer app image in app/build/installer/Boba Cloudstream"
     dependsOn("createDistributable")
     val image = layout.buildDirectory.dir("compose/binaries/main/app/Boba Cloudstream")
     val staging = layout.buildDirectory.dir("installer")
@@ -1698,7 +1672,7 @@ tasks.register("installerImage") {
     val license = rootProject.layout.projectDirectory.file("LICENSE")
     doLast {
         val stage = staging.get().asFile.also { it.deleteRecursively(); it.mkdirs() }
-        val root = File(stage, "Boba Cloudstream Windows")
+        val root = File(stage, "Boba Cloudstream")
         image.get().asFile.copyRecursively(root, overwrite = true)
         splash.asFile.copyRecursively(File(root, "app"), overwrite = true)
         license.asFile.copyTo(File(root, "LICENSE"), overwrite = true)
@@ -1708,8 +1682,8 @@ tasks.register("installerImage") {
     }
 }
 
-// Installer: ./gradlew :app:installerMsi -> dist/release/Boba-Cloudstream-Windows-<version>-windows-x64.msi
-// One MSI for the current user (no administrator rights; start menu entry, desktop shortcut, folder of choice, default %LOCALAPPDATA%\Boba Cloudstream Windows).
+// Installer: ./gradlew :app:installerMsi -> dist/release/Boba-Cloudstream-<version>-windows-x64.msi
+// One MSI for the current user (no administrator rights; start menu entry, desktop shortcut, folder of choice, default %LOCALAPPDATA%\Boba Cloudstream).
 // A newer MSI of the same product (same upgrade UUID) replaces the installed version, which is how the app's update checker installs a release.
 // The data of an installed copy lives in %APPDATA%\CloudStream (a portable copy keeps it next to the exe). jpackage needs the WiX Toolset 3.x
 // (candle.exe, light.exe) on PATH; the windows runners of GitHub Actions have it.
@@ -1725,19 +1699,19 @@ tasks.register("installerMsi") {
     val numericVersion = desktopNumericVersion
     doLast {
         val stage = staging.get().asFile
-        val root = File(stage, "Boba Cloudstream Windows")
+        val root = File(stage, "Boba Cloudstream")
         val jpackage = File(System.getProperty("java.home"), "bin/jpackage.exe")
         val command = listOf(
             jpackage.absolutePath, "--type", "msi", "--app-image", root.absolutePath, "--dest", stage.absolutePath,
-            "--name", "Boba Cloudstream Windows", "--app-version", numericVersion, "--vendor", "Boba Cloudstream", "--description", "Boba Cloudstream Windows \u2014 fork publik berbasis CS3D dan CloudStream (GPL-3.0), bukan rilis resmi",
+            "--name", "Boba Cloudstream", "--app-version", numericVersion, "--vendor", "Boba Cloudstream", "--description", "Boba Cloudstream \u2014 fork publik berbasis CS3D dan CloudStream (GPL-3.0), bukan rilis resmi",
             "--license-file", license.asFile.absolutePath,
-            "--icon", icon.asFile.absolutePath, "--win-per-user-install", "--win-menu", "--win-menu-group", "Boba Cloudstream Windows",
+            "--icon", icon.asFile.absolutePath, "--win-per-user-install", "--win-menu", "--win-menu-group", "Boba Cloudstream",
             "--win-shortcut", "--win-dir-chooser", "--win-upgrade-uuid", "b1e5f6fa-c330-4a0b-b2cf-9e96ca83fafa",
         )
         val proc = ProcessBuilder(command).directory(stage).redirectErrorStream(true).start()
         val log = proc.inputStream.bufferedReader().readText()
         if (proc.waitFor() != 0) throw GradleException("jpackage failed (is the WiX Toolset 3.x on PATH?):\n$log")
-        val built = File(stage, "Boba Cloudstream Windows-$numericVersion.msi")
+        val built = File(stage, "Boba Cloudstream-$numericVersion.msi")
         // jpackage's installer deletes the whole install folder when an older version is removed, data folder included (it wiped 826 MB of a user's
         // data on an upgrade): tools/patch-msi.ps1 makes the upgrade keep the data and stops the product from wiping its folder
         val patcher = ProcessBuilder(
@@ -1748,7 +1722,7 @@ tasks.register("installerMsi") {
         if (patcher.waitFor() != 0) throw GradleException("patching the MSI failed:\n$patchLog")
         println(patchLog.trim())
         val out = dest.asFile.also { it.mkdirs() }
-        val msi = File(out, "Boba-Cloudstream-Windows-$version-windows-x64.msi")
+        val msi = File(out, "Boba-Cloudstream-$version-windows-x64.msi")
         built.copyTo(msi, overwrite = true)
         println("installerMsi: ${msi.absolutePath} (${msi.length() / 1_048_576} MB)")
     }

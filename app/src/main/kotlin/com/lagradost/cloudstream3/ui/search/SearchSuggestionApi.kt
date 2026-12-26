@@ -13,7 +13,6 @@ import kotlinx.serialization.Serializable
  */
 object SearchSuggestionApi {
     private const val TMDB_API_URL = "https://api.themoviedb.org/3/search/multi"
-    private const val TMDB_API_KEY = "e6333b32409e02a4a6eba6fb7ff866bb"
     
     @Serializable
     data class TmdbSearchResult(
@@ -38,12 +37,15 @@ object SearchSuggestionApi {
      */
     suspend fun getSuggestions(query: String): List<String> {
         if (query.isBlank() || query.length < 2) return emptyList()
+        // the user's own TMDB key; without one there are no suggestions and no request is made
+        val apiKey = com.lagradost.desktop.tmdb.Tmdb.apiKey
+        if (apiKey.isBlank() || !com.lagradost.desktop.tmdb.Tmdb.enabled) return emptyList()
         
         return try {
             val response = app.get(
                 TMDB_API_URL,
                 params = mapOf(
-                    "api_key" to TMDB_API_KEY,
+                    "api_key" to apiKey,
                     "query" to query,
                     "language" to "en-US"
                 ),

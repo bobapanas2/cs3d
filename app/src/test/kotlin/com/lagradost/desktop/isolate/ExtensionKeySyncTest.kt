@@ -126,6 +126,9 @@ class ExtensionKeySyncTest {
         storeKeys.keys.forEach { k ->
             assertTrue(snapshot.get("store").has(k), "snapshot.store must include extension key $k")
         }
+        // the extension's own registered keys travel with their real value, not the ciphertext they are stored as
+        assertEquals("\"rd-secret-123\"", snapshot.get("store").get("debrid_token").get("v").asText())
+        assertEquals("tmdb-999", snapshot.get("default").get("tmdb_api_key").get("v").asText())
         defaultKeys.keys.forEach { k ->
             assertTrue(snapshot.get("default").has(k), "snapshot.default must include extension key $k")
         }

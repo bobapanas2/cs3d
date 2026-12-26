@@ -159,9 +159,10 @@ private fun ComingSoonBody(width: Dp) {
                 PillTabs(whereLabels, where, { where = it })
                 IconButton(Icons.Refresh, { refresh++ }, tooltip = "Reload", size = 32.dp, iconSize = 14.dp)
             }
-            if (!Tmdb.enabled) {
+            if (!Tmdb.enabled || !Tmdb.hasKey) {
                 FText(
-                    "Films and series come from TMDB, which is switched off (Settings > Appearance > Title information); only anime is listed.",
+                    if (!Tmdb.enabled) "Films and series come from TMDB, which is switched off (Settings > Appearance > Title information); only anime is listed."
+                    else "Films and series come from TMDB, which needs your own free API key (Settings > Accounts & security > Sign-in keys); only anime is listed until one is added.",
                     color = c.textSecondary, modifier = Modifier.padding(bottom = 12.dp),
                 )
             }

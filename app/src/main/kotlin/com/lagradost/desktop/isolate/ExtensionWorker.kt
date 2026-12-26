@@ -46,9 +46,19 @@ object ExtensionWorker {
 
     private val browser = WorkerBrowser({ peer }, { callingExtension() })
 
-    /** A request of this process to the app, answered on the calling thread (null: there is no app to ask, or it did not answer) */
-    internal fun askApp(op: String, body: JsonNode, timeoutMs: Long): JsonNode? =
-        runCatching { runBlocking { peer?.call(op, body, timeoutMs) } }.getOrNull()
+    /**
+     * A request of this process to the app, answered on the calling thread (null: there is no app to ask, or it did not answer).
+     * The body is stamped with the extension that is asking — whose code is on the stack, or the one a call is being served for — and any
+     * stamp the caller put there itself is overwritten: the app lends its browser only for that extension's own sites, and an extension must
+     * not be able to ask in another extension's name through this door.
+     */
+    internal fun askApp(op: String, body: JsonNode, timeoutMs: Long): JsonNode? {
+        if (body is com.fasterxml.jackson.databind.node.ObjectNode) {
+            val caller = callingExtension()
+            if (caller != null) body.put(ExtensionAccessPolicy.CALLER_FIELD, caller) else body.remove(ExtensionAccessPolicy.CALLER_FIELD)
+        }
+        return runCatching { runBlocking { peer?.call(op, body, timeoutMs) } }.getOrNull()
+    }
 
     /**
      * What an extension's load(context) is given: the activity, as in the app (CNCVerse's plugins cast it to AppCompatActivity; the application object fails that cast and
@@ -80,6 +90,7 @@ object ExtensionWorker {
         System.setOut(System.err)
         System.setProperty("java.awt.headless", "true")
         val dataDir = File(System.getProperty("cloudstream.data") ?: error("no data folder"))
+        installPreferenceGuard()
         val activity = DesktopBootstrap.initWorker(dataDir)
         pluginContext = activity
         AndroidRuntime.host = WorkerUiHost
@@ -138,11 +149,30 @@ object ExtensionWorker {
     /** The extension a probe of the tests acts as (set only by the probe operation, which exists only when the tests ask for it) */
     @Volatile internal var probeExtension: String? = null
 
-    /** The file of the extension whose code is on the call stack (the first class of a dex class loader), or null */
-    private fun callingExtension(): String? =
+    /** The extension a call of the app is being served for, carried across the suspensions of that call (null outside one) */
+    private val servingExtension = ThreadLocal<String?>()
+
+    private class ServingExtension(private val path: String?) : kotlinx.coroutines.ThreadContextElement<String?> {
+        companion object Key : kotlin.coroutines.CoroutineContext.Key<ServingExtension>
+        override val key: kotlin.coroutines.CoroutineContext.Key<ServingExtension> get() = Key
+        override fun updateThreadContext(context: kotlin.coroutines.CoroutineContext): String? {
+            val old = servingExtension.get()
+            servingExtension.set(path)
+            return old
+        }
+        override fun restoreThreadContext(context: kotlin.coroutines.CoroutineContext, oldState: String?) {
+            servingExtension.set(oldState)
+        }
+    }
+
+    /**
+     * The file of the extension that is asking: whose code is on the call stack (the first class of a dex class loader), else the extension
+     * a call is being served for (an HTTP interceptor runs on a thread where the extension that made the request is suspended, not stacked).
+     */
+    internal fun callingExtension(): String? =
         StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE).walk { frames ->
             frames.map { it.declaringClass.classLoader }.filter { it is dalvik.system.BaseDexClassLoader }.findFirst().orElse(null)
-        }?.let { PluginManager.pluginFileOfLoader(it) } ?: probeExtension
+        }?.let { PluginManager.pluginFileOfLoader(it) } ?: servingExtension.get() ?: probeExtension
 
     private val providerCache = java.util.concurrent.ConcurrentHashMap<Pair<String, String>, MainAPI>()
 
@@ -182,7 +212,10 @@ object ExtensionWorker {
         }
     }
 
-    internal suspend fun handle(req: RpcPeer.Incoming): JsonNode? {
+    internal suspend fun handle(req: RpcPeer.Incoming): JsonNode? =
+        kotlinx.coroutines.withContext(ServingExtension(req.body.get("path")?.asText()?.takeIf { it.isNotBlank() })) { handleNow(req) }
+
+    private suspend fun handleNow(req: RpcPeer.Incoming): JsonNode? {
         val b = req.body
         if (b.has("cloneOf")) ensureClone(b)
         return when (req.op) {
@@ -305,10 +338,56 @@ object ExtensionWorker {
     private fun searchItems(items: List<com.lagradost.cloudstream3.SearchResponse>): ArrayNode =
         mapper.createArrayNode().also { a -> items.forEach { a.add(IsolationSerde.write(it, com.lagradost.cloudstream3.SearchResponse::class.java)) } }
 
+    /** Preference file -> the extension it belongs to, as the app told this process (see IsolatedHost.settingsSnapshot) */
+    private val preferenceFileOwners = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /** Shared store -> key -> the extension that key belongs to (the app's word, plus keys an extension claimed by writing them here) */
+    private val preferenceKeyOwners = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.ConcurrentHashMap<String, String>>()
+
+    @Volatile private var sharedStores: Set<String>? = null
+
+    private fun sharedStoreNames(): Set<String> = sharedStores ?: setOf(
+        androidx.preference.PreferenceManager.getDefaultSharedPreferencesName(AndroidRuntime.context),
+        "rebuild_preference",
+    ).also { sharedStores = it }
+
     /**
-     * What the app tells this process (see IsolatedHost.settingsSnapshot): its settings that extensions read, the data store keys that are an extension's, the
-     * extensions' own preference files (what the user changes on an extension's settings page) and the browser's user agent. Merged into this process's preferences:
-     * what an extension saved here itself (a token it refreshed) is not taken away.
+     * Who may read or write a preference in this shared process: the app's own code always, an extension only its own — its preference file,
+     * and in the shared stores the keys that are its (named by the app, or claimed by writing them here first). Another extension's file or
+     * key answers as if it were absent. This is a fence inside one process, not a wall: code that goes around this API (reading the files of
+     * this process directly) is stopped by nothing here, which is why the app also filters what it sends in the first place.
+     */
+    internal fun preferenceGuard(store: String, key: String?, write: Boolean): Boolean {
+        // the common case first, without walking the stack to find the caller: a read nobody owns
+        if (store in sharedStoreNames()) {
+            if (key == null) return !write || callingExtension() == null // reading all is filtered key by key; clearing a shared store would wipe every extension
+            val owners = preferenceKeyOwners.getOrPut(store) { java.util.concurrent.ConcurrentHashMap() }
+            val owner = owners[key]
+            if (owner == null && !write) return true
+            val caller = callingExtension() ?: return true
+            if (owner != null) return owner == caller
+            // only a credential-looking key is claimed by writing it: an ordinary shared key stays shared,
+            // and no extension can claim an app setting (the DNS choice and the like) away from the others
+            if (ExtensionAccessPolicy.isSensitiveKey(key)) owners.putIfAbsent(key, caller)
+            return true
+        }
+        val owner = preferenceFileOwners[store]
+        if (owner == null && !write) return true
+        val caller = callingExtension() ?: return true
+        if (owner != null) return owner == caller
+        preferenceFileOwners.putIfAbsent(store, caller)
+        return true
+    }
+
+    internal fun installPreferenceGuard() {
+        com.lagradost.desktop.runtime.SharedPreferencesImpl.accessGuard = ::preferenceGuard
+    }
+
+    /**
+     * What the app tells this process (see IsolatedHost.settingsSnapshot): its settings that extensions read, the data store keys that are a
+     * sandboxed extension's, those extensions' own preference files, whose each of them is, and the browser's user agent. Merged into this
+     * process's preferences: what an extension saved here itself (a token it refreshed) is not taken away, but a file the app no longer sends
+     * (its extension left the sandbox, or runs in the app now) is dropped from here.
      */
     internal fun applySettings(payload: JsonNode) {
         val ctx = AndroidRuntime.context
@@ -319,6 +398,47 @@ object ExtensionWorker {
         payload.get("files")?.fields()?.forEach { (name, values) ->
             if (!com.lagradost.desktop.runtime.SharedPreferencesImpl.isHostPreferenceName(name) && Regex("[A-Za-z0-9._-]{1,120}").matches(name)) {
                 merge(ctx.getSharedPreferences(name, 0), values)
+            }
+        }
+        payload.get("dropFiles")?.forEach { node ->
+            val name = node.asText()
+            if (Regex("[A-Za-z0-9._-]{1,120}").matches(name) && !com.lagradost.desktop.runtime.SharedPreferencesImpl.isHostPreferenceName(name)) {
+                runCatching { ctx.getSharedPreferences(name, 0).edit().clear().apply() }
+                preferenceFileOwners.remove(name)
+            }
+        }
+        // files the app says belong to an extension that runs in the app: any copy an earlier version left in here is dropped
+        payload.get("excludedFiles")?.forEach { node ->
+            val name = node.asText()
+            if (Regex("[A-Za-z0-9._-]{1,120}").matches(name) && !com.lagradost.desktop.runtime.SharedPreferencesImpl.isHostPreferenceName(name)) {
+                runCatching { ctx.getSharedPreferences(name, 0).edit().clear().apply() }
+                preferenceFileOwners.remove(name)
+            }
+        }
+        if (payload.get("full")?.asBoolean() == true) {
+            // app-account keys never belong in here; drop any an earlier version let into this process's stores
+            runCatching {
+                for (prefs in listOf(defaultPrefs, ctx.getSharedPreferences("rebuild_preference", 0))) {
+                    val edit = prefs.edit()
+                    var changed = false
+                    for (key in prefs.all.keys) {
+                        if (ExtensionKeyRegistry.isAppReserved(key)) { edit.remove(key); changed = true }
+                    }
+                    if (changed) edit.apply()
+                }
+            }
+        }
+        payload.get("owners")?.let { owners ->
+            owners.get("files")?.fields()?.forEach { (name, owner) ->
+                owner.asText()?.takeIf { it.isNotBlank() }?.let { preferenceFileOwners[name] = it }
+            }
+            val defaultStore = androidx.preference.PreferenceManager.getDefaultSharedPreferencesName(ctx)
+            for ((field, store) in listOf("default" to defaultStore, "store" to "rebuild_preference")) {
+                owners.get(field)?.fields()?.forEach { (key, owner) ->
+                    owner.asText()?.takeIf { it.isNotBlank() }?.let {
+                        preferenceKeyOwners.getOrPut(store) { java.util.concurrent.ConcurrentHashMap() }[key] = it
+                    }
+                }
             }
         }
         // settings that take effect only when the HTTP client or provider config is updated (the worker starts before receiving the app's settings
@@ -389,7 +509,7 @@ object ExtensionWorker {
         val providers = APIHolder.allProviders.toList().filter { it.sourcePlugin == path }
         providerCache.keys.removeIf { it.first == path }
         for (p in providers) providerCache[path to p.name] = p
-        // the extension's settings page is code that needs the app's window: the app runs it when the user opens it (see Isolation.openSettings), so it only says that it has one;
+        // the extension's settings page is code that needs the app's window and is not run for a sandboxed extension (see Isolation.openSettings); it only says that it has one, so the app can explain that on the click;
         // a video interceptor is run here, for the app's player (see WorkerInterceptors); a browser view gets a page in the app (see WorkerBrowser). The video actions an extension
         // registers (open in another player) have nothing to run in on the desktop (the app lists none), so they stay here, unused.
         val hasSettings = (plugin as? Plugin)?.openSettings != null
@@ -488,6 +608,8 @@ object ExtensionWorker {
             // the extension says "enough" by returning true from its callback (it saw the .m3u8 it waits for): ask the host to stop the page cooperatively
             // so the host still emits final cookies and webViewUserAgent before closing the page instead of losing them to abrupt cancellation
             val stop = java.util.concurrent.atomic.AtomicBoolean(false)
+            // stamped with the extension that is asking, as askApp does: the app opens its browser only for that extension's own sites
+            callingExtension()?.let { body.put(ExtensionAccessPolicy.CALLER_FIELD, it) }
             val reply: JsonNode? = kotlinx.coroutines.coroutineScope {
                 val peerRef = rpc()
                 val stopBody = mapper.createObjectNode().put("resolveId", resolveId)

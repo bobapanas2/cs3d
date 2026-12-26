@@ -1,6 +1,7 @@
 package com.lagradost.cloudstream3.plugins
 
 import android.content.Context
+import android.util.Log
 import androidx.annotation.WorkerThread
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.lagradost.cloudstream3.CloudStreamApp.Companion.context
@@ -141,40 +142,64 @@ object RepositoryManager {
     private val HTTP_PREFIX = Regex("^https?://")
 
     /**
+     * desktop (Boba security): a repository, plugin list or extension file is only ever fetched over https, so nobody on the
+     * network path can swap the code that gets installed. The one exception is plain http to this same PC
+     * (localhost / 127.0.0.1 / [::1]), which never leaves the machine and is how a developer serves a repository locally.
+     * Addresses with a user name/password inside ("https://user:pass@host/...") are refused too: they would be stored
+     * in the repository list and shown around, and no real repository needs them.
+     */
+    /**
+     * desktop (Boba security): link-shortener hosts. Pasting the short address itself as a repository address must not
+     * work either: the stored address would stay the short link, so whoever controls or re-registers it decides which
+     * repository (and so which code) the automatic updater fetches. The full https address is required instead.
+     * "cs.repo" is the link wrapper, never a repository address itself (repoLinkToUrl unwraps it first).
+     */
+    private val shortenerHosts = setOf(
+        "cutt.ly", "py.md", "cs.repo", "bit.ly", "tinyurl.com", "t.co", "goo.gl", "rb.gy", "shorturl.at",
+        "is.gd", "v.gd", "s.id", "rebrand.ly", "bl.ink", "short.io", "ow.ly", "buff.ly", "tiny.cc",
+    )
+
+    internal fun isSecureRepositoryUrl(url: String): Boolean {
+        val uri = runCatching { java.net.URI(url.trim()) }.getOrNull() ?: return false
+        if (uri.userInfo != null) return false
+        val host = uri.host?.lowercase()?.removeSuffix(".") ?: return false
+        if (shortenerHosts.any { host == it || host.endsWith(".$it") }) return false
+        return when (uri.scheme?.lowercase()) {
+            "https" -> true
+            "http" -> host == "localhost" || host == "127.0.0.1" || host == "::1"
+            else -> false
+        }
+    }
+
+    /**
      * desktop: the address of a repository written as a link: a plain https address, a "cloudstreamrepo://" link or a "https://cs.repo/?" link
-     * (null for anything else: a short code). A "https://cs.repo/?raw.githubusercontent.com/..." link was taken as the address itself (it starts with
-     * https), and "cloudstreamrepo://https://..." was given back with its "cloudstreamrepo://" left on: both said "No repository was found".
+     * (null for anything else: a short code, or an http address that is not on this PC). A "https://cs.repo/?raw.githubusercontent.com/..." link
+     * was taken as the address itself (it starts with https), and "cloudstreamrepo://https://..." was given back with its
+     * "cloudstreamrepo://" left on: both said "No repository was found".
      */
     internal fun repoLinkToUrl(url: String): String? {
         val fixedUrl = url.trim()
-        if (REPO_LINK_PREFIX.containsMatchIn(fixedUrl)) {
+        val candidate = if (REPO_LINK_PREFIX.containsMatchIn(fixedUrl)) {
             val rest = fixedUrl.replace(REPO_LINK_PREFIX, "")
-            return if (HTTP_PREFIX.containsMatchIn(rest)) rest else "https://$rest"
+            if (HTTP_PREFIX.containsMatchIn(rest)) rest else "https://$rest"
+        } else {
+            fixedUrl.takeIf { HTTP_PREFIX.containsMatchIn(it) }
         }
-        return fixedUrl.takeIf { HTTP_PREFIX.containsMatchIn(it) }
+        return candidate?.takeIf { isSecureRepositoryUrl(it) }
     }
 
+    /**
+     * desktop (Boba security): short codes are refused. They used to be resolved through third-party shorteners
+     * (cutt.ly / py.md), whose redirect decided which repository got added: whoever controls or re-registers the short
+     * link controls the code that can be installed. The full https address of the repository is required instead, so
+     * the user sees exactly where it comes from.
+     */
     suspend fun parseRepoUrl(url: String): String? {
-        val fixedUrl = url.trim()
-        return if (repoLinkToUrl(fixedUrl) != null) {
-            repoLinkToUrl(fixedUrl)
-        } else if (fixedUrl.matches("^[a-zA-Z0-9!_-]+$".toRegex())) {
-            safeAsync {
-                if (fixedUrl.startsWith("!")) {
-                    val response = app.get("https://py.md/${fixedUrl.removePrefix("!")}", allowRedirects = false)
-                    val url = response.headers["Location"] ?: return@safeAsync null
-                    if (url.startsWith("https://py.md/404")) return@safeAsync null
-                    if (url.removeSuffix("/") == "https://py.md") return@safeAsync null
-                    return@safeAsync url
-                } else {
-                    val response = app.get("https://cutt.ly/${fixedUrl}", allowRedirects = false)
-                    val url = response.headers["Location"] ?: return@safeAsync null
-                    if (url.startsWith("https://cutt.ly/404")) return@safeAsync null
-                    if (url.removeSuffix("/") == "https://cutt.ly") return@safeAsync null
-                    return@safeAsync url
-                }
-            }
-        } else null
+        val parsed = repoLinkToUrl(url)
+        if (parsed == null) {
+            Log.w("RepositoryManager", "Repository address refused (not an https address, or a short code): ${url.trim().take(120)}")
+        }
+        return parsed
     }
 
     /**
@@ -185,6 +210,12 @@ object RepositoryManager {
     val problems = androidx.compose.runtime.mutableStateMapOf<String, String>()
 
     suspend fun parseRepository(url: String, bypassCache: Boolean = false): Repository? {
+        if (!isSecureRepositoryUrl(url)) {
+            // an http repository saved by an older version (or restored from a backup) is never fetched any more
+            Log.w("RepositoryManager", "Repository refused, not https (or not on this PC): $url")
+            runCatching { problems[url] = "unreachable" }
+            return null
+        }
         var status: String? = "unreachable"
         val repo = try {
             // Take manifestVersion and such into account later
@@ -194,7 +225,14 @@ object RepositoryManager {
                 cacheTime = if (bypassCache) 0 else 15,
                 cacheUnit = TimeUnit.MINUTES,
             )
-            r.parsedSafe<Repository>().also { status = if (it != null) null else if (r.code in 400..499) "gone" else "broken" }
+            // a redirect must not downgrade https to http either
+            if (!isSecureRepositoryUrl(r.url)) {
+                Log.w("RepositoryManager", "Repository refused, it redirected to a non-https address: ${r.url}")
+                status = "broken"
+                null
+            } else {
+                r.parsedSafe<Repository>().also { status = if (it != null) null else if (r.code in 400..499) "gone" else "broken" }
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (t: Throwable) {
@@ -206,16 +244,22 @@ object RepositoryManager {
     }
 
     private suspend fun parsePlugins(pluginUrls: String, bypassCache: Boolean = false): List<SitePlugin> {
+        if (!isSecureRepositoryUrl(pluginUrls)) {
+            Log.w("RepositoryManager", "Plugin list refused, not https (or not on this PC): $pluginUrls")
+            return emptyList()
+        }
         // Take manifestVersion and such into account later
         return try {
-            parsePluginList(
-                app.get(
-                    convertRawGitUrl(pluginUrls),
-                    headers = FILE_HEADERS,
-                    cacheTime = if (bypassCache) 0 else 15,
-                    cacheUnit = TimeUnit.MINUTES,
-                ).text
+            val r = app.get(
+                convertRawGitUrl(pluginUrls),
+                headers = FILE_HEADERS,
+                cacheTime = if (bypassCache) 0 else 15,
+                cacheUnit = TimeUnit.MINUTES,
             )
+            if (!isSecureRepositoryUrl(r.url)) {
+                Log.w("RepositoryManager", "Plugin list refused, it redirected to a non-https address: ${r.url}")
+                emptyList()
+            } else parsePluginList(r.text)
         } catch (e: CancellationException) {
             throw e
         } catch (t: Throwable) {
@@ -262,19 +306,44 @@ object RepositoryManager {
         return list
     }
 
+    /**
+     * @param requireHash true for anything the app does on its own (automatic update, automatic download of new or
+     * missing extensions): without a file hash from the repository nothing is downloaded, so a taken-over repository
+     * cannot silently replace installed code. A manual install by the user may go ahead without a hash, but is warned.
+     * A hash that is present must always match, manual or not.
+     */
     suspend fun downloadPluginToFile(
         context: Context,
         pluginUrl: String,
         file: File,
-        expectedFileHash: String?
+        expectedFileHash: String?,
+        requireHash: Boolean = false
     ): File? {
         return safeAsync {
+            if (!isSecureRepositoryUrl(pluginUrl)) {
+                throw java.io.IOException("the extension download was refused, not https (or not on this PC): $pluginUrl")
+            }
+            if (expectedFileHash.isNullOrBlank()) {
+                if (requireHash) {
+                    Log.w("RepositoryManager", "Automatic extension download skipped, the repository gives no file hash: ${file.name} ($pluginUrl)")
+                    throw java.io.IOException("automatic download skipped: the repository gives no file hash for ${file.name}")
+                }
+                Log.w("RepositoryManager", "Extension installed without a file hash to check it against: ${file.name} ($pluginUrl)")
+                com.lagradost.desktop.ui.Toasts.show(
+                    "Warning: ${file.name.removeSuffix(".cs3")} was installed without a file hash, so it could not be checked against the repository.",
+                    true,
+                )
+            }
             val parentDir = file.parentFile ?: return@safeAsync null
             parentDir.mkdirs()
 
             val response = app.get(convertRawGitUrl(pluginUrl), headers = FILE_HEADERS).okhttpResponse
             // desktop: the answer was saved whatever it was: a 404 / 429 / 503 page (GitHub limiting a network) replaced a working
             // extension with HTML, and without a hash in the repository nothing noticed until the extension failed to load
+            if (!isSecureRepositoryUrl(response.request.url.toString())) {
+                response.close()
+                throw java.io.IOException("the extension download was refused, it redirected to a non-https address: ${response.request.url}")
+            }
             if (!response.isSuccessful) {
                 response.close()
                 throw java.io.IOException("the extension download answered HTTP ${response.code}: ${file.name} kept as it was")
@@ -310,7 +379,7 @@ object RepositoryManager {
                 throw java.io.IOException("the extension download of ${file.name} is not an extension file ($size bytes): kept the old one")
             }
 
-            if (expectedFileHash != null) {
+            if (!expectedFileHash.isNullOrBlank()) {
                 val downloadHash = sha256(tempFile)
                 if (expectedFileHash != downloadHash) {
                     tempFile.delete()
@@ -357,6 +426,10 @@ object RepositoryManager {
     // Don't want to read before we write in another thread
     private val repoLock = Mutex()
     suspend fun addRepository(repository: RepositoryData) {
+        if (!isSecureRepositoryUrl(repository.url)) {
+            Log.w("RepositoryManager", "Repository not added, not https (or not on this PC): ${repository.url}")
+            return
+        }
         repoLock.withLock {
             // No duplicates, but we want the new repository instead of the old one
             var currentRepos = getRepositories()

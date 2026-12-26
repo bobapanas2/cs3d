@@ -1,7 +1,7 @@
 ; Inno Setup script: a per-user installer that does not use Windows Installer to install (msiexec is only used to REMOVE an earlier MSI copy).
 ; Build: ISCC.exe /DAppVersion=1.5.0 /DPayload="<dir of the app image>" /DOutDir="<out dir>" tools\installer\cloudstream.iss
-; Boba Cloudstream Windows: a public fork of CS3D (lelouchcodes11/cs3d), built on CloudStream, GPL-3.0, not an official release.
-; The payload is the staged app image (app\build\installer\Boba Cloudstream Windows after ./gradlew :app:installerImage or :app:installerMsi).
+; Boba Cloudstream: a public fork of CS3D (lelouchcodes11/cs3d), built on CloudStream, GPL-3.0, not an official release.
+; The payload is the staged app image (app\build\installer\Boba Cloudstream after ./gradlew :app:installerImage or :app:installerMsi).
 ; Data stays in %APPDATA%\CloudStream: it is never part of the payload and never removed by the uninstaller.
 ;
 ; UPDATING AN MSI COPY. Many people installed from the MSI. This setup finds that copy (Windows Installer's own answer for the upgrade code
@@ -25,7 +25,7 @@
   #endif
 #endif
 #ifndef Payload
-  #define Payload "..\..\app\build\installer\Boba Cloudstream Windows"
+  #define Payload "..\..\app\build\installer\Boba Cloudstream"
 #endif
 #ifndef OutDir
   #define OutDir "..\..\dist\release"
@@ -36,7 +36,7 @@
   #define AppIdValue "{{FF8B9F04-AFDD-4A58-AF83-0E84AFAF913B}"
 #endif
 #ifndef AppNameValue
-  #define AppNameValue "Boba Cloudstream Windows"
+  #define AppNameValue "Boba Cloudstream"
 #endif
 ; the UpgradeCode jpackage was given in app/build.gradle.kts (--win-upgrade-uuid): the same in every MSI of the project
 #ifndef MsiUpgradeCode
@@ -46,7 +46,7 @@
   #define AppExe "Boba Cloudstream.exe"
 #endif
 #ifndef ShortcutName
-  #define ShortcutName "Boba Cloudstream Windows"
+  #define ShortcutName "Boba Cloudstream"
 #endif
 #ifndef LegacyDataTarget
   #define LegacyDataTarget "{userappdata}\CloudStream"
@@ -62,16 +62,16 @@ AppPublisherURL=https://github.com/bobapanas2/cs3d
 AppSupportURL=https://github.com/bobapanas2/cs3d/issues
 AppUpdatesURL=https://github.com/bobapanas2/cs3d/releases
 VersionInfoVersion={#AppNumericVersion}.0
-; the folder of an MSI copy when there is one (see [Code]), else %LOCALAPPDATA%\Programs\Boba Cloudstream Windows; a copy of this setup program is reused by
+; the folder of an MSI copy when there is one (see [Code]), else %LOCALAPPDATA%\Programs\Boba Cloudstream; a copy of this setup program is reused by
 ; Inno itself (UsePreviousAppDir)
 DefaultDirName={code:DefaultAppDir}
-DefaultGroupName=Boba Cloudstream Windows
+DefaultGroupName=Boba Cloudstream
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#OutDir}
-OutputBaseFilename=Boba-Cloudstream-Windows-{#AppVersion}-windows-x64-setup
+OutputBaseFilename=Boba-Cloudstream-{#AppVersion}-windows-x64-setup
 LicenseFile=..\..\LICENSE
 SetupIconFile=..\..\app\src\main\icons\icon.ico
 UninstallDisplayIcon={app}\{#AppExe}
@@ -103,7 +103,7 @@ Name: "{autoprograms}\{#ShortcutName} (safe graphics)"; Filename: "{app}\{#AppEx
 Name: "{autodesktop}\{#ShortcutName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#AppExe}"; Description: "Start Boba Cloudstream Windows"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#AppExe}"; Description: "Start Boba Cloudstream"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
 ; only the program: the settings live in %APPDATA%\CloudStream and are not touched
@@ -140,7 +140,7 @@ begin
     begin
       Code := Related.Item(I);
       Where := RemoveBackslash(Installer.ProductInfo(Code, 'InstallLocation'));
-      if Where = '' then Where := ExpandConstant('{localappdata}\Boba Cloudstream Windows');
+      if Where = '' then Where := ExpandConstant('{localappdata}\Boba Cloudstream');
       Ver := Installer.ProductInfo(Code, 'VersionString');
       SetArrayLength(Codes, GetArrayLength(Codes) + 1);
       Codes[GetArrayLength(Codes) - 1] := Code;
@@ -180,7 +180,7 @@ end;
 function DefaultAppDir(Param: String): String;
 begin
   if MsiDir <> '' then Result := MsiDir
-  else Result := ExpandConstant('{autopf}\Boba Cloudstream Windows');
+  else Result := ExpandConstant('{autopf}\Boba Cloudstream');
 end;
 
 function InitializeSetup: Boolean;
@@ -238,8 +238,8 @@ begin
   if Result then Exit;
   { the person is asked: the app is theirs and may be in the middle of something }
   if not WizardSilent then
-    if MsgBox('Boba Cloudstream Windows is running. Setup closes it now to go on with the update (your settings are saved first).' + #13#10 + #13#10 +
-              'Close Boba Cloudstream Windows and continue?', mbConfirmation, MB_YESNO) <> IDYES then
+    if MsgBox('Boba Cloudstream is running. Setup closes it now to go on with the update (your settings are saved first).' + #13#10 + #13#10 +
+              'Close Boba Cloudstream and continue?', mbConfirmation, MB_YESNO) <> IDYES then
       Exit;
   AppProcesses(Exe, 1);
   for I := 1 to 40 do
@@ -311,13 +311,13 @@ var
 begin
   Result := '';
   if GetArrayLength(MsiCodes) = 0 then Exit;
-  Failed := 'Boba Cloudstream Windows ' + MsiVersion + ' (installed from the MSI) could not be replaced.' + #13#10 + #13#10 +
-            'Your settings are untouched. Close Boba Cloudstream Windows, remove "Boba Cloudstream Windows" under Settings > Apps > Installed apps, ' +
+  Failed := 'Boba Cloudstream ' + MsiVersion + ' (installed from the MSI) could not be replaced.' + #13#10 + #13#10 +
+            'Your settings are untouched. Close Boba Cloudstream, remove "Boba Cloudstream" under Settings > Apps > Installed apps, ' +
             'then run this setup again.';
 
   if (MsiVersion <> '') and (CompareVersions(MsiVersion, '{#AppNumericVersion}') > 0) then
   begin
-    Result := 'A newer version of Boba Cloudstream Windows (' + MsiVersion + ') is installed from the MSI. This setup is version {#AppVersion}. ' +
+    Result := 'A newer version of Boba Cloudstream (' + MsiVersion + ') is installed from the MSI. This setup is version {#AppVersion}. ' +
               'Use the setup program of that version or newer.';
     Exit;
   end;
@@ -349,7 +349,7 @@ var
 begin
   S := '';
   if GetArrayLength(MsiCodes) > 0 then
-    S := 'Boba Cloudstream Windows ' + MsiVersion + ' (installed from the MSI) was found in:' + NewLine + Space + MsiDir + NewLine +
+    S := 'Boba Cloudstream ' + MsiVersion + ' (installed from the MSI) was found in:' + NewLine + Space + MsiDir + NewLine +
          'Setup replaces it with this version in the same folder. Your settings, accounts and extensions are kept.' + NewLine + NewLine;
   S := S + MemoDirInfo;
   if MemoTasksInfo <> '' then S := S + NewLine + NewLine + MemoTasksInfo;

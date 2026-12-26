@@ -13,9 +13,11 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * Which extensions run in the sandbox process (a Windows AppContainer, see [IsolatedHost]) and which run in the app.
  *
- * Automatic (the default): every extension is loaded into the sandbox, whatever it does: a settings page is opened by the app on a click, a video interceptor and
+ * Automatic (the default): every extension is loaded into the sandbox, whatever it does: a video interceptor and
  * the video actions it registers run or stay in the sandbox, a browser view of its own gets a page of the app's browser ([RemoteBrowserHost]) and, when it shows that
- * page in a dialog, a window of the app. What runs in the app, under the Java sandbox of [PluginSandbox] (and the Extensions page says so): an extension the user has
+ * page in a dialog, a window of the app. Its settings page is its own code with an Android window of its own, which cannot be carried over the pipe into the
+ * sandbox, so for a sandboxed extension it is not run at all ([openSettings] explains that instead of executing it here). What runs in the app, under the Java
+ * sandbox of [PluginSandbox] (and the Extensions page says so): an extension the user has
  * marked *Trust* (Settings > General > Security), everything when the sandbox cannot start on this PC, and an extension whose browser the app could not make a page for.
  */
 object Isolation {
@@ -217,15 +219,22 @@ object Isolation {
     }
 
     /**
-     * The settings page of an extension in the sandbox. The page is code of the extension that needs the app's window, so it is run in the app: on this click and not
-     * before, from a copy of the extension that registers nothing (its search and links stay in the sandbox). What the page saves reaches the sandbox when its dialog closes.
+     * The settings page of an extension in the sandbox is never run here. The page is code of the extension drawing its own Android window; that
+     * window cannot be carried over the pipe, and running the code in the app instead would hand a sandboxed extension the rights of the user for
+     * one ordinary click (the Java guard is a deny-list, not a boundary against code written to step around it). So the click explains itself:
+     * the settings stay as they are, and only an extension the user marks *Trust* — which then runs in the app entirely, outside the sandbox —
+     * can show its settings page. Returns true when the explanation was shown, so the caller does not add a misleading failure message.
      */
     suspend fun openSettings(context: android.content.Context, path: String): Boolean {
-        val plugin = com.lagradost.cloudstream3.plugins.PluginManager.settingsOnlyInstance(context, File(path)) ?: return false
-        val open = plugin.openSettings ?: return false
-        java.awt.EventQueue.invokeLater {
-            runSettingsSession { open(context) }
-        }
+        if (!hasSettings(path)) return false
+        val name = IsolatedHost.specOf(path)?.internalName ?: File(path).nameWithoutExtension
+        com.lagradost.desktop.ui.fluent.Overlays.message(
+            com.lagradost.desktop.i18n.Tr.f("Settings of {0} are not opened", name),
+            com.lagradost.desktop.i18n.Tr.f(
+                "The settings page of {0} is code of the extension itself. It runs in the sandbox, and its page cannot be shown without running that code in the app, outside the sandbox, with your rights — so the app does not open it.\n\nThe extension keeps working with the settings it already has. If you fully trust where {0} came from, you can mark it Trust on the Extensions page; it then runs in the app entirely and its settings page opens, but nothing of it is sandboxed any more.",
+                name,
+            ),
+        )
         return true
     }
 

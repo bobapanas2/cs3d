@@ -64,7 +64,11 @@ open class TmdbProvider : MainAPI() {
     override val hasMainPage = true
     override val providerType = ProviderType.MetaProvider
 
-    private val tmdbApiKey = "e6333b32409e02a4a6eba6fb7ff866bb"
+    /**
+     * No key is built in, and none is carried over from upstream: a subclass (extension) that wants TMDB brings its
+     * own key by overriding this. Without one every call fails with a clear message and no request is made.
+     */
+    open val tmdbApiKey: String = ""
     private val tmdbApiUrl = "https://api.themoviedb.org/3"
 
     @Serializable
@@ -244,6 +248,7 @@ open class TmdbProvider : MainAPI() {
     }
 
     private suspend fun getApi(path: String, extraParams: Map<String, String> = emptyMap()): String {
+        if (tmdbApiKey.isBlank()) throw ErrorLoadingException("TMDB needs an API key: this build has none built in. Add your own free TMDB key in Settings > Accounts & security > Sign-in keys (for the app's TMDB extras), or use an extension that brings its own.")
         val params = buildMap {
             put("api_key", tmdbApiKey)
             putAll(extraParams)

@@ -2,4 +2,4 @@ blank_issues_enabled: false
 contact_links:
   - name: 🧩 Extension or Source Issues
     url: https://github.com/bobapanas2/cs3d/issues
-    about: Do NOT open GitHub issues for broken third-party extensions or dead streams. This repository contains only the desktop app (Boba Cloudstream Windows, a fork of CS3D), not extensions.
+    about: Do NOT open GitHub issues for broken third-party extensions or dead streams. This repository contains only the desktop app (Boba Cloudstream, a fork of CS3D), not extensions.

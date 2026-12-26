@@ -1,5 +1,4 @@
 import com.codingfeline.buildkonfig.compiler.FieldSpec
-import java.util.Properties
 
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
@@ -76,30 +75,9 @@ buildkonfig {
     exposeObjectWithName = "BuildConfig"
 
     defaultConfigs {
-        val localProperties = Properties().apply {
-            val f = rootProject.file("local.properties")
-            if (f.exists()) f.inputStream().use { load(it) }
-        }
-        val requireSecrets = providers.gradleProperty("requireSecrets")
-            .map { it.equals("true", ignoreCase = true) }
-            .getOrElse(false)
-
-        fun resolveSecret(env: String, prop: String): String {
-            val raw = System.getenv(env)?.trim()?.takeIf { it.isNotEmpty() }
-                ?: localProperties.getProperty(prop)?.trim()?.takeIf { it.isNotEmpty() }
-            val valid = raw?.takeUnless { it.equals("null", ignoreCase = true) }
-            if (valid == null) {
-                if (requireSecrets) {
-                    throw GradleException(
-                        "Missing required secret: set environment variable '$env' or local.properties key '$prop' (enforced by -PrequireSecrets=true)"
-                    )
-                }
-                return ""
-            }
-            return valid
-        }
-
-        buildConfigField(FieldSpec.Type.STRING, "MDL_API_KEY", resolveSecret("MDL_API_KEY", "mdl.key"))
-        buildConfigField(FieldSpec.Type.STRING, "TRAKT_CLIENT_ID", resolveSecret("TRAKT_CLIENT_ID", "trakt.id"))
+        // No API key or client ID is baked into this build, and none is taken from upstream (see ApiKeys in the app):
+        // the fields stay for compatibility but are always empty.
+        buildConfigField(FieldSpec.Type.STRING, "MDL_API_KEY", "")
+        buildConfigField(FieldSpec.Type.STRING, "TRAKT_CLIENT_ID", "")
     }
 }
