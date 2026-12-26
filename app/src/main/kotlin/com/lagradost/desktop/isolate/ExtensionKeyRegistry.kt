@@ -127,7 +127,9 @@ object ExtensionKeyRegistry {
         frames.map { it.declaringClass.classLoader }.filter { it is BaseDexClassLoader }.findFirst().orElse(null)
     }?.let { com.lagradost.cloudstream3.plugins.PluginManager.pluginFileOfLoader(it) }
 
-    private fun isExtensionOnStack(): Boolean = writerExtension() != null
+    private fun isExtensionOnStack(): Boolean = walker.walk { frames ->
+        frames.anyMatch { it.declaringClass.classLoader is BaseDexClassLoader }
+    }
 
     private fun isUiThread(): Boolean =
         java.awt.EventQueue.isDispatchThread() || android.os.Looper.myLooper() == android.os.Looper.getMainLooper()
@@ -152,7 +154,8 @@ object ExtensionKeyRegistry {
 
         val inSettingsSession = isActiveSettingsSessionUiCommit()
         val writer = writerExtension()
-        if (!inSettingsSession && writer == null) return
+        // an extension whose file is unknown still registers its keys; only the owner record needs the file
+        if (!inSettingsSession && writer == null && !isExtensionOnStack()) return
 
         var registryChanged = false
         var shouldSync = false
