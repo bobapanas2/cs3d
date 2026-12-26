@@ -450,6 +450,8 @@ object RemoteBrowserHost {
     /** A page of the app's browser may be opened only for the extension's own sites (see [ExtensionAccessPolicy]) */
     private fun requireOwnSite(page: Page, url: String) {
         val host = ExtensionAccessPolicy.hostOf(url)
+        // the loopback page of the tests is allowed the same way the private-network guard allows it there
+        if (host != null && host in com.lagradost.desktop.runtime.web.PrivateNetworkGuard.testAllowedHosts) return
         require(host != null && ExtensionAccessPolicy.hostAllowed(host, IsolatedHost.registeredHostsOf(page.path))) {
             "${host ?: url} is not a site of this extension; the app's browser is only lent for the extension's own sites"
         }
