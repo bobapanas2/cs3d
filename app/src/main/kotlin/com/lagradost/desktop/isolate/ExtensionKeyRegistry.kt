@@ -219,7 +219,7 @@ object ExtensionKeyRegistry {
                             node.isObject -> node.properties().forEach { (k, owner) ->
                                 if (!isAppReserved(k)) {
                                     set.add(k)
-                                    owner?.asText()?.takeIf { it.isNotBlank() }?.let { storeOwners[k] = it }
+                                    owner?.takeIf { !it.isNull }?.asText()?.takeIf { it.isNotBlank() }?.let { storeOwners[k] = it }
                                 }
                             }
                             // the earlier shape: a plain list of keys, owners unknown
