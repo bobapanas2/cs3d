@@ -133,6 +133,16 @@ class SharedPreferencesImpl(private val file: File) : SharedPreferences {
         @JvmStatic
         var pollIntervalProvider: () -> Long = { 1000L }
 
+        /**
+         * Who may read or write which preference, when set: (store name, key, isWrite) -> allowed, a null key meaning the whole store
+         * (getAll, clear). Only the extension sandbox worker sets this, so that in its shared process one extension cannot read
+         * or overwrite another extension's preferences through this API; the app itself leaves it null and nothing changes there.
+         * A refused read answers as if the key were absent, a refused write is dropped.
+         */
+        @Volatile
+        @JvmStatic
+        var accessGuard: ((String, String?, Boolean) -> Boolean)? = null
+
         /** Set to false in single-process isolated workers to stop background preference polling completely. */
         @Volatile
         @JvmStatic
@@ -1078,16 +1088,23 @@ class SharedPreferencesImpl(private val file: File) : SharedPreferences {
         }
     }
 
+    private val storeName: String get() = file.nameWithoutExtension
+
+    private fun mayAccess(key: String?, write: Boolean = false): Boolean {
+        val guard = accessGuard ?: return true
+        return runCatching { guard(storeName, key, write) }.getOrDefault(false)
+    }
+
     /** Return a detached list without copying unrelated values or exposing the live key set. */
     fun keysStartingWith(prefix: String): List<String> {
         ensureLoaded()
-        return lock.read { map.keys.filter { it.startsWith(prefix) } }
+        return lock.read { map.keys.filter { it.startsWith(prefix) && mayAccess(it) } }
     }
 
     /** Sample one saved record without building a list of every matching key. */
     fun firstKeyStartingWith(prefix: String): String? {
         ensureLoaded()
-        return lock.read { map.keys.firstOrNull { it.startsWith(prefix) } }
+        return lock.read { map.keys.firstOrNull { it.startsWith(prefix) && mayAccess(it) } }
     }
 
     /** Return all non-null String values whose keys start with [prefix] in a single read-lock pass. */
@@ -1096,7 +1113,7 @@ class SharedPreferencesImpl(private val file: File) : SharedPreferences {
         return lock.read {
             val out = ArrayList<String>()
             for ((k, v) in map) {
-                if (k.startsWith(prefix) && v is String) out.add(v)
+                if (k.startsWith(prefix) && v is String && mayAccess(k)) out.add(v)
             }
             out
         }
@@ -1104,21 +1121,24 @@ class SharedPreferencesImpl(private val file: File) : SharedPreferences {
 
     override fun getAll(): Map<String, *> {
         ensureLoaded()
-        return lock.read { HashMap(map) }
+        return lock.read { if (accessGuard == null) HashMap(map) else map.filterKeys { mayAccess(it) } }
     }
 
     override fun getString(key: String?, defValue: String?): String? {
+        if (!mayAccess(key)) return defValue
         ensureLoaded()
         return lock.read { (map[key] as? String) ?: defValue }
     }
 
     @Suppress("UNCHECKED_CAST")
     override fun getStringSet(key: String?, defValues: Set<String>?): Set<String>? {
+        if (!mayAccess(key)) return defValues
         ensureLoaded()
         return lock.read { (map[key] as? Set<String>)?.let { HashSet(it) } ?: defValues }
     }
 
     private inline fun <reified T> typed(key: String?, def: T): T {
+        if (!mayAccess(key)) return def
         ensureLoaded()
         return lock.read {
             val v = map[key]
@@ -1134,6 +1154,7 @@ class SharedPreferencesImpl(private val file: File) : SharedPreferences {
     override fun getBoolean(key: String?, defValue: Boolean): Boolean = typed(key, defValue)
 
     override fun contains(key: String?): Boolean {
+        if (!mayAccess(key)) return false
         ensureLoaded()
         return lock.read { map.containsKey(key) }
     }
@@ -1164,35 +1185,43 @@ class SharedPreferencesImpl(private val file: File) : SharedPreferences {
         private var clear = false
 
         override fun putString(key: String, value: String?): SharedPreferences.Editor = synchronized(this) {
+            if (!mayAccess(key, write = true)) return@synchronized this
             modified[key] = value; removed.remove(key); this
         }
 
         override fun putStringSet(key: String, values: Set<String>?): SharedPreferences.Editor = synchronized(this) {
+            if (!mayAccess(key, write = true)) return@synchronized this
             modified[key] = values?.let { HashSet(it) }; removed.remove(key); this
         }
 
         override fun putInt(key: String, value: Int): SharedPreferences.Editor = synchronized(this) {
+            if (!mayAccess(key, write = true)) return@synchronized this
             modified[key] = value; removed.remove(key); this
         }
 
         override fun putLong(key: String, value: Long): SharedPreferences.Editor = synchronized(this) {
+            if (!mayAccess(key, write = true)) return@synchronized this
             modified[key] = value; removed.remove(key); this
         }
 
         override fun putFloat(key: String, value: Float): SharedPreferences.Editor = synchronized(this) {
+            if (!mayAccess(key, write = true)) return@synchronized this
             modified[key] = value; removed.remove(key); this
         }
 
         override fun putBoolean(key: String, value: Boolean): SharedPreferences.Editor = synchronized(this) {
+            if (!mayAccess(key, write = true)) return@synchronized this
             modified[key] = value; removed.remove(key); this
         }
 
         override fun remove(key: String): SharedPreferences.Editor = synchronized(this) {
-            modified.remove(key); removed.add(key); this
+            if (mayAccess(key, write = true)) { modified.remove(key); removed.add(key) }
+            this
         }
 
         override fun clear(): SharedPreferences.Editor = synchronized(this) {
-            clear = true; this
+            if (mayAccess(null, write = true)) clear = true
+            this
         }
 
         private fun commitToMemory(trackHook: Boolean): CommitResult {

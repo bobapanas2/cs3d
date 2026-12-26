@@ -1166,6 +1166,9 @@ object PluginManager {
     /** desktop: file path -> (lower case internal name, version) of the loaded online and local plugins, to keep two copies of one extension from both loading */
     private val loadedMeta = LinkedHashMap<String, Pair<String, Int>>()
 
+    /** desktop: file path -> internal name of every loaded plugin, wherever it runs (the sandbox snapshot uses it to tell whose preferences are whose) */
+    fun loadedInternalNames(): Map<String, String> = synchronized(loadedMeta) { loadedMeta.mapValues { it.value.first } }
+
     fun unloadPlugin(absolutePath: String) {
         Log.i(TAG, "Unloading plugin: $absolutePath")
         synchronized(loadedMeta) { loadedMeta.remove(absolutePath) }

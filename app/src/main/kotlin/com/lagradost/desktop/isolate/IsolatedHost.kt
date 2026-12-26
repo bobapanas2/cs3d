@@ -214,6 +214,9 @@ object IsolatedHost {
 
     private val loading = HashSet<String>()
 
+    /** Extensions being loaded right now, by file: the settings snapshot already treats their preference files as theirs */
+    private val pendingSpecs = HashMap<String, Spec>()
+
     /** Whether the extension of this file is in the sandbox or is being loaded there (its load code may already ask the app for a page: StreamPlay's Enma opens one at once) */
     fun ownsOrLoads(path: String): Boolean = synchronized(loaded) { path in loaded } || synchronized(loading) { path in loading }
 
@@ -221,8 +224,76 @@ object IsolatedHost {
 
     private val settingsPaths = HashSet<String>()
 
-    /** Whether the extension of this file has a settings page of its own (it is opened in the app: see Isolation.openSettings) */
+    /** Whether the extension of this file has a settings page of its own (it is not opened in the app: see Isolation.openSettings) */
     fun hasSettings(path: String): Boolean = synchronized(settingsPaths) { path in settingsPaths }
+
+    /**
+     * The sites each sandboxed extension declared when it loaded (the main address of its providers and extractors). The app's browser is lent
+     * to an extension only for these sites and their domain (see [ExtensionAccessPolicy.hostAllowed]); a request for any other host is refused,
+     * so the browser help cannot be used to fetch a page — or harvest the cookies — of a site that is not the extension's own.
+     */
+    private val registeredHosts = HashMap<String, Set<String>>()
+
+    internal fun registeredHostsOf(path: String): Set<String> {
+        val declared = synchronized(registeredHosts) { registeredHosts[path].orEmpty() }
+        // a cloned site runs under the address the user cloned it to; that address is its site too
+        val clones = com.lagradost.cloudstream3.APIHolder.allProviders.toList()
+            .filterIsInstance<RemoteMainAPI>()
+            .filter { it.providerPath == path }
+            .mapNotNull { ExtensionAccessPolicy.hostOf(it.mainUrl) }
+        return declared + clones
+    }
+
+    internal fun rememberRegisteredHosts(path: String, hosts: Collection<String>) {
+        synchronized(registeredHosts) { registeredHosts[path] = hosts.map { it.lowercase() }.toSet() }
+    }
+
+    /** Extensions the app is currently serving a call for (path -> how many calls); used to attribute a browser request the worker could not stamp */
+    private val inFlightPaths = HashMap<String, Int>()
+
+    internal fun beginServing(path: String?) {
+        if (path.isNullOrBlank()) return
+        synchronized(inFlightPaths) { inFlightPaths[path] = (inFlightPaths[path] ?: 0) + 1 }
+    }
+
+    internal fun endServing(path: String?) {
+        if (path.isNullOrBlank()) return
+        synchronized(inFlightPaths) {
+            val left = (inFlightPaths[path] ?: 1) - 1
+            if (left <= 0) inFlightPaths.remove(path) else inFlightPaths[path] = left
+        }
+    }
+
+    /**
+     * Which extension a browser request from the worker belongs to: the file the worker stamped on it (it knows whose code is asking), when
+     * that extension is loaded here; without a stamp, the only extension a call is currently being served for, when there is exactly one.
+     * Anything else is unattributed and refused — the app does not lend its browser, or its cookies, to nobody in particular.
+     */
+    internal fun attributeCaller(body: JsonNode): String? {
+        val stamped = body.get(ExtensionAccessPolicy.CALLER_FIELD)?.asText()?.takeIf { it.isNotBlank() }
+        if (stamped != null) return stamped.takeIf { ownsOrLoads(it) }
+        val serving = synchronized(inFlightPaths) { inFlightPaths.keys.toList() }
+        return serving.singleOrNull()?.takeIf { ownsOrLoads(it) }
+    }
+
+    /**
+     * The gate for every browser request of the sandbox ([serve] ops `webview`, `fetch`, `cfFetch`): the asking extension must be known and
+     * the host must be one of its own sites. Returns the extension's declared hosts, for the cookie filtering of the answer.
+     */
+    internal fun requireBrowserAccess(op: String, body: JsonNode): Set<String> {
+        val url = body.get("url")?.asText().orEmpty()
+        val host = ExtensionAccessPolicy.hostOf(url)
+            ?: throw IllegalArgumentException("the sandbox asked the app to open a page that is not a web address")
+        val caller = attributeCaller(body)
+            ?: throw IllegalArgumentException("the sandbox asked the app to open $host without saying which extension it is for; refused")
+        val hosts = registeredHostsOf(caller)
+        if (!ExtensionAccessPolicy.hostAllowed(host, hosts)) {
+            val name = specOf(caller)?.internalName ?: caller
+            Log.w(TAG, "$name asked the app's browser for $host ($op), which is not one of its sites (${hosts.joinToString()}): refused")
+            throw IllegalArgumentException("$host is not a site of the extension $name; the app's browser is only lent for the extension's own sites")
+        }
+        return hosts
+    }
 
     /** The file of the sandboxed extension that was installed from [urlOrPath] (the Extensions page knows an extension by its address) */
     fun pathOfUrl(urlOrPath: String): String? = synchronized(loaded) { loaded.values.firstOrNull { it.url == urlOrPath || it.path == urlOrPath }?.path }
@@ -521,24 +592,13 @@ object IsolatedHost {
         return started
     }
 
-    /** A Windows that starts the program with the extra process policies and then lets it die (some do): it is started without them from then on */
-    @Volatile private var policiesBroken = false
-
+    /**
+     * One start, with the process policies and the job object or not at all (fail closed, see [AppContainerLauncher.launch]): a Windows that
+     * refuses them leaves the extensions unloaded instead of running them in a weaker sandbox than the one that was promised.
+     */
     private suspend fun start(): RpcPeer {
-        try {
-            return startOnce(!policiesBroken)
-        } catch (t: Throwable) {
-            // a start that was called off says nothing about the policies
-            if (policiesBroken || t is kotlinx.coroutines.CancellationException) throw t
-            Log.w(TAG, "the sandbox did not start with the process policies (${t.message}): trying without")
-            policiesBroken = true
-            return startOnce(false)
-        }
-    }
-
-    private suspend fun startOnce(policies: Boolean): RpcPeer {
         stopping = false
-        val (child, rpc) = launch(workerRoot, policies)
+        val (child, rpc) = launch(workerRoot, policies = true)
         process = child
         rpc.onClosed = { reason ->
             if (peer === rpc) peer = null
@@ -990,31 +1050,93 @@ object IsolatedHost {
         return node
     }
 
+    /** Whose preferences are whose: extension file -> the names its preference file may be called after (internal name and provider names) */
+    internal class PreferenceOwnership(
+        val sandboxed: Map<String, List<String>>,
+        val inApp: Map<String, List<String>>,
+    ) {
+        val sandboxedPaths: Set<String> get() = sandboxed.keys
+    }
+
+    internal fun preferenceOwnership(): PreferenceOwnership {
+        val sandboxed = LinkedHashMap<String, MutableList<String>>()
+        val inApp = LinkedHashMap<String, MutableList<String>>()
+        fun add(map: LinkedHashMap<String, MutableList<String>>, path: String, name: String?) {
+            if (!name.isNullOrBlank()) map.getOrPut(path) { ArrayList() }.add(name)
+        }
+        synchronized(loaded) { loaded.values.forEach { add(sandboxed, it.path, it.internalName) } }
+        synchronized(pendingSpecs) { pendingSpecs.values.forEach { add(sandboxed, it.path, it.internalName) } }
+        for ((path, name) in com.lagradost.cloudstream3.plugins.PluginManager.loadedInternalNames()) {
+            if (path in sandboxed) add(sandboxed, path, name) else add(inApp, path, name)
+        }
+        for (api in com.lagradost.cloudstream3.APIHolder.allProviders.toList()) {
+            val path = api.sourcePlugin ?: continue
+            if (api is RemoteMainAPI) add(sandboxed, path, api.name) else if (path !in sandboxed) add(inApp, path, api.name)
+        }
+        return PreferenceOwnership(sandboxed, inApp)
+    }
+
+    /** The sandboxed extension a preference file belongs to, [IN_APP_FILE] when it belongs to an extension that runs in the app, null when nobody claims it */
+    internal fun preferenceFileOwner(fileName: String, ownership: PreferenceOwnership): String? {
+        for ((path, names) in ownership.sandboxed) if (ExtensionAccessPolicy.fileOwnedBy(fileName, names)) return path
+        for ((_, names) in ownership.inApp) if (ExtensionAccessPolicy.fileOwnedBy(fileName, names)) return IN_APP_FILE
+        return null
+    }
+
+    internal const val IN_APP_FILE = "in-app"
+
     /**
-     * What the sandbox gets of the app's data so that the extensions work there as they do in the app: the settings of the app that extensions read (without
-     * the app's own look and anything that looks like a credential), the data store keys that are an extension's (its provider switches), the extensions' own
-     * preference files (what is changed on an extension's settings page) and the browser's user agent. Sent again when it changed.
+     * What the sandbox gets of the app's data so that the extensions work there as they do in the app, filtered by whose it is: the settings of
+     * the app that extensions read (without the app's own look and anything that looks like a credential), the data store keys that are a
+     * sandboxed extension's, and the preference files of the sandboxed extensions. A preference file of an extension that runs in the app
+     * (trusted) never enters the sandbox; a file nobody claims goes over without its credential-looking keys; a registered key whose writer
+     * is known goes over only while that extension is in the sandbox. The owners travel with the snapshot so the worker can refuse one
+     * extension the preferences of another (see ExtensionWorker.preferenceGuard). Sent again when it changed.
      */
     internal fun settingsSnapshot(): JsonNode {
         val ctx = AndroidRuntime.context
+        val ownership = preferenceOwnership()
         val defaultStore = androidx.preference.PreferenceManager.getDefaultSharedPreferencesName(ctx)
         val defaultKeys = ExtensionKeyRegistry.registeredKeys(defaultStore)
+        val defaultOwners = ExtensionKeyRegistry.keyOwners(defaultStore)
         val storeKeys = ExtensionKeyRegistry.registeredKeys(ExtensionKeyRegistry.DATA_STORE)
+        val storeOwners = ExtensionKeyRegistry.keyOwners(ExtensionKeyRegistry.DATA_STORE)
+        fun ownerAllowed(owners: Map<String, String>, key: String): Boolean {
+            val owner = owners[key] ?: return true // written before owners were recorded: its old treatment
+            return owner in ownership.sandboxedPaths
+        }
         val root = mapper.createObjectNode()
+        root.put("full", true)
         root.set<JsonNode>("default", typed(androidx.preference.PreferenceManager.getDefaultSharedPreferences(ctx).all) {
-            (it in defaultKeys && !ExtensionKeyRegistry.isAppReserved(it)) || (!it.startsWith("desktop_", ignoreCase = true) && !sensitive.containsMatchIn(it))
+            (it in defaultKeys && !ExtensionKeyRegistry.isAppReserved(it) && ownerAllowed(defaultOwners, it)) ||
+                (!it.startsWith("desktop_", ignoreCase = true) && !sensitive.containsMatchIn(it))
         })
         root.set<JsonNode>("store", typed(ctx.getSharedPreferences("rebuild_preference", 0).all) {
-            !ExtensionKeyRegistry.isAppReserved(it) && (it in storeKeys || !appStoreKey.containsMatchIn(it))
+            !ExtensionKeyRegistry.isAppReserved(it) && ((it in storeKeys && ownerAllowed(storeOwners, it)) || !appStoreKey.containsMatchIn(it))
         })
         val files = mapper.createObjectNode()
+        val fileOwners = mapper.createObjectNode()
+        val excludedFiles = ArrayList<String>()
         AndroidRuntime.sharedPrefsDir().listFiles { f -> f.isFile && f.name.endsWith(".xml", ignoreCase = true) }?.forEach { f ->
             val name = f.name.dropLast(4)
-            if (!com.lagradost.desktop.runtime.SharedPreferencesImpl.isHostPreferenceName(name) && preferenceFileName.matches(name)) {
-                files.set<JsonNode>(name, typed(ctx.getSharedPreferences(name, 0).all) { true })
+            if (com.lagradost.desktop.runtime.SharedPreferencesImpl.isHostPreferenceName(name) || !preferenceFileName.matches(name)) return@forEach
+            when (val owner = preferenceFileOwner(name, ownership)) {
+                // an extension that runs in the app keeps its preferences in the app; the worker is told to drop any copy it still holds
+                IN_APP_FILE -> excludedFiles += name
+                null -> files.set<JsonNode>(name, typed(ctx.getSharedPreferences(name, 0).all) { !ExtensionAccessPolicy.isSensitiveKey(it) })
+                else -> {
+                    files.set<JsonNode>(name, typed(ctx.getSharedPreferences(name, 0).all) { true })
+                    fileOwners.put(name, owner)
+                }
             }
         }
         root.set<JsonNode>("files", files)
+        root.set<JsonNode>("excludedFiles", mapper.valueToTree(excludedFiles))
+        val owners = mapper.createObjectNode()
+        owners.set<JsonNode>("files", fileOwners)
+        owners.set<JsonNode>("default", mapper.valueToTree(defaultOwners.filterKeys { it in defaultKeys && ownerAllowed(defaultOwners, it) }))
+        owners.set<JsonNode>("store", mapper.valueToTree(storeOwners.filterKeys { it in storeKeys && ownerAllowed(storeOwners, it) }))
+        root.set<JsonNode>("owners", owners)
         root.put("userAgent", runCatching { WebViewResolver.webViewUserAgent ?: com.lagradost.desktop.runtime.web.WebRuntime.defaultUserAgent }.getOrNull())
         return root
     }
@@ -1032,12 +1154,19 @@ object IsolatedHost {
             return r
         }
         val out = mapper.createObjectNode()
+        out.put("full", false)
         out.set<JsonNode>("default", diff(old.get("default"), new.get("default")))
         out.set<JsonNode>("store", diff(old.get("store"), new.get("store")))
         val files = mapper.createObjectNode()
         val names = (old.get("files")?.fieldNames()?.asSequence().orEmpty() + new.get("files")?.fieldNames()?.asSequence().orEmpty()).toSet()
         for (name in names) diff(old.get("files")?.get(name), new.get("files")?.get(name)).takeIf { it.size() > 0 }?.let { files.set<JsonNode>(name, it) }
         out.set<JsonNode>("files", files)
+        // a file that is no longer sent at all (its extension left the sandbox or runs in the app now) is dropped in the worker, whole:
+        // the per-key removal above is held back when most of a file vanishes at once, which is exactly this case
+        val dropped = (old.get("files")?.fieldNames()?.asSequence().orEmpty()).filter { new.get("files")?.has(it) != true }.toList()
+        if (dropped.isNotEmpty()) out.set<JsonNode>("dropFiles", mapper.valueToTree(dropped))
+        new.get("owners")?.let { out.set<JsonNode>("owners", it) }
+        new.get("excludedFiles")?.let { out.set<JsonNode>("excludedFiles", it) }
         new.get("userAgent")?.let { out.set<JsonNode>("userAgent", it) }
         return out
     }
@@ -1156,9 +1285,13 @@ object IsolatedHost {
         inFlightRpcs.incrementAndGet()
         touchActivity()
         synchronized(loading) { loading += spec.path }
+        synchronized(pendingSpecs) { pendingSpecs[spec.path] = spec }
+        beginServing(spec.path)
         try {
             return loadPluginNow(spec)
         } finally {
+            endServing(spec.path)
+            synchronized(pendingSpecs) { pendingSpecs.remove(spec.path) }
             synchronized(loading) { loading -= spec.path }
             inFlightRpcs.updateAndGet { if (it > 0) it - 1 else 0 }
             touchActivity()
@@ -1174,6 +1307,10 @@ object IsolatedHost {
             if (startWorkerOverride == null) {
                 val container = AppContainerLauncher.container(CONTAINER)
                 if (!AppContainerLauncher.hasAccess(container, File(spec.path), false)) AppContainerLauncher.grant(container, File(spec.path), write = false)
+                // its own preferences, whole, before its load code reads them: until now the snapshot did not know this extension,
+                // so its file went over with the credential-looking keys held back
+                connection?.settings?.invalidate()
+                syncSettings(rpc)
             }
             try {
                 reply = rpc.call("loadPlugin", loadBody(spec), 180_000)
@@ -1191,7 +1328,14 @@ object IsolatedHost {
         synchronized(loaded) { loaded[spec.path] = spec }
         val hasSettings = reply.get("hasSettings")?.asBoolean() == true
         synchronized(settingsPaths) { if (hasSettings) settingsPaths += spec.path else settingsPaths -= spec.path }
-        return Loaded.Providers(reply.get("providers").map { RemoteMainAPI.Meta.from(spec.path, it) }, hasSettings, reply.get("extractors")?.map { RemoteExtractorApi.Meta.from(it) }.orEmpty())
+        val providers = reply.get("providers").map { RemoteMainAPI.Meta.from(spec.path, it) }
+        val extractors = reply.get("extractors")?.map { RemoteExtractorApi.Meta.from(it) }.orEmpty()
+        // the sites this extension declared: the only hosts the app's browser may be lent to it for
+        rememberRegisteredHosts(
+            spec.path,
+            (providers.map { it.mainUrl } + extractors.map { it.mainUrl }).mapNotNull { ExtensionAccessPolicy.hostOf(it) },
+        )
+        return Loaded.Providers(providers, hasSettings, extractors)
     }
 
     /** The sandbox converts the code of an extension file ahead of loading it (see Isolation.prepareUpdate); nothing happens when it is not running */
@@ -1214,6 +1358,7 @@ object IsolatedHost {
     suspend fun unloadPlugin(path: String) {
         synchronized(loaded) { loaded.remove(path) }
         synchronized(settingsPaths) { settingsPaths -= path }
+        synchronized(registeredHosts) { registeredHosts.remove(path) }
         RemoteBrowserHost.closeFor(path)
         val rpc = peer?.takeIf { !it.isClosed } ?: return
         inFlightRpcs.incrementAndGet()
@@ -1243,6 +1388,8 @@ object IsolatedHost {
     suspend fun call(op: String, body: Any, timeoutMs: Long, onEvent: ((String, JsonNode) -> Unit)? = null): JsonNode {
         inFlightRpcs.incrementAndGet()
         touchActivity()
+        val servingPath = (body as? JsonNode)?.get("path")?.asText()?.takeIf { it.isNotBlank() }
+        beginServing(servingPath)
         try {
             var attempt = 0
             // what the first try already handed over (links, subtitles) would come a second time from a retry: the source list showed them twice
@@ -1263,6 +1410,7 @@ object IsolatedHost {
                 }
             }
         } finally {
+            endServing(servingPath)
             inFlightRpcs.updateAndGet { if (it > 0) it - 1 else 0 }
             touchActivity()
         }
@@ -1283,16 +1431,18 @@ object IsolatedHost {
                 Log.w(TAG, "an extension asked to open ${b.get("url")?.asText()?.take(200)}: not allowed")
                 mapper.valueToTree<JsonNode>(false)
             }
-            "webview" -> webview(req)
+            // the app's browser is lent only for the asking extension's own sites (see requireBrowserAccess): every op that opens a page or
+            // makes a request with the browser's cookies passes that gate first, and the answer's cookies are filtered by the same hosts
+            "webview" -> webview(req, requireBrowserAccess(req.op, b))
             "webviewStop" -> {
                 val id = b.get("resolveId")?.asText().orEmpty()
                 if (id.isNotEmpty()) activeWebviews[id]?.invoke()
                 null
             }
             // a page of a site whose Cloudflare check was passed, fetched by the app's browser (see BrowserFetch)
-            "fetch" -> BrowserFetch.serve(b)
+            "fetch" -> { requireBrowserAccess(req.op, b); BrowserFetch.serve(b) }
             // a request of an extension that Cloudflare refused in the sandbox, made by the app with the pass its browser holds (see net/CloudflarePass.kt)
-            "cfFetch" -> com.lagradost.desktop.net.CloudflarePass.serve(b)
+            "cfFetch" -> { requireBrowserAccess(req.op, b); com.lagradost.desktop.net.CloudflarePass.serve(b) }
             // the pages of the browsers that extensions in the sandbox build (see RemoteBrowserHost) and the window for one of them
             "wv" -> RemoteBrowserHost.serve(b)
             "dialogShow" -> mapper.valueToTree<JsonNode>(RemoteBrowserHost.dialogShow(b))
@@ -1310,9 +1460,16 @@ object IsolatedHost {
     private const val MAX_WEBVIEW_BODY_BYTES = 1_048_576
     private const val MAX_WEBVIEW_BODY_BASE64_CHARS = 1_400_000
 
-    private fun requestNode(r: Request): JsonNode =
+    /**
+     * A request the browser page made, as the extension sees it. When the page wandered to a host that is not the extension's own site, the
+     * credentials the browser sent there (its Cookie and Authorization headers) are not handed over with it.
+     */
+    private fun requestNode(r: Request, registeredHosts: Set<String>? = null): JsonNode =
         mapper.createObjectNode().put("url", r.url.toString()).put("method", r.method).also { n ->
-            n.set<JsonNode>("headers", mapper.valueToTree(r.headers.toMultimap().mapValues { it.value.firstOrNull().orEmpty() }))
+            val ownSite = registeredHosts == null || ExtensionAccessPolicy.hostAllowed(r.url.host, registeredHosts)
+            val headers = r.headers.toMultimap().mapValues { it.value.firstOrNull().orEmpty() }
+                .filterKeys { ownSite || !(it.equals("Cookie", true) || it.equals("Authorization", true)) }
+            n.set<JsonNode>("headers", mapper.valueToTree(headers))
             r.body?.takeIf { !it.isOneShot() }?.let { reqBody ->
                 val declared = runCatching { reqBody.contentLength() }.getOrDefault(-1L)
                 if (declared in 0L..MAX_WEBVIEW_BODY_BYTES.toLong() && !reqBody.isDuplex()) {
@@ -1424,9 +1581,14 @@ object IsolatedHost {
     }
 
     /** A hidden browser for the sandbox: opened here, with the app's cookies, and only for http(s) pages; what it sees goes back as events */
-    internal suspend fun webview(req: RpcPeer.Incoming): JsonNode = webview(req.body) { op, body -> req.emit(op, body) }
+    internal suspend fun webview(req: RpcPeer.Incoming, registeredHosts: Set<String>): JsonNode =
+        webview(req.body, { op, body -> req.emit(op, body) }, registeredHosts)
 
-    internal suspend fun webview(b: JsonNode, emitEvent: (String, Any?) -> Unit = { _, _ -> }): JsonNode {
+    /**
+     * [registeredHosts] are the asking extension's own sites (null only in tests that drive this directly): the cookies handed back are the
+     * clearance cookies of the pages that were opened and the cookies of its own site, never a login cookie of another site.
+     */
+    internal suspend fun webview(b: JsonNode, emitEvent: (String, Any?) -> Unit = { _, _ -> }, registeredHosts: Set<String>? = null): JsonNode {
         val url = b.get("url")?.asText().orEmpty()
         require(url.length <= 8_000 && (url.startsWith("https://") || url.startsWith("http://"))) { "not a web address" }
         // the hidden browser may not be used to reach this PC or its network (pre-resolved off the UI thread)
@@ -1451,7 +1613,9 @@ object IsolatedHost {
                 val probeUa = runCatching { com.lagradost.desktop.runtime.web.WebRuntime.defaultUserAgent }.getOrNull().orEmpty()
                 when (probeClearance(request, cookieHeader, probeUa)) {
                     ClearanceProbeResult.ACCEPTED -> {
-                        val scopedCookies = cookiesForVisitedHosts(setOf(host))
+                        val scopedCookies = cookiesForVisitedHosts(setOf(host)).filter {
+                            registeredHosts == null || ExtensionAccessPolicy.cookieMayReturn(it.name, it.domain, registeredHosts)
+                        }
                         val latestUserAgent = runCatching { WebViewResolver.webViewUserAgent ?: userAgent }.getOrNull()
                         Log.i(TAG, "host already holds valid cf_clearance for $host: skipping WebViewResolver")
                         return mapper.createObjectNode().also { n ->
@@ -1538,7 +1702,7 @@ object IsolatedHost {
                 val window = if (!cloudflareSolve || WebViewResolver.remote != null) null else kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
                     com.lagradost.desktop.net.CheckWindow.supervise(url, host, userAgent = b.get("userAgent")?.asText()?.takeIf { it.isNotBlank() }, stop = { resolver.cancel() })
                 }
-                val (final, _) = try { resolver.resolveUsingWebView(request) { r -> emitEvent("request", requestNode(r)); false } } finally { watcher?.cancel(); window?.cancel() }
+                val (final, _) = try { resolver.resolveUsingWebView(request) { r -> emitEvent("request", requestNode(r, registeredHosts)); false } } finally { watcher?.cancel(); window?.cancel() }
                 if (final != null) {
                     val finalUrl = final.url.toString()
                     val finalAllowed = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -1556,7 +1720,11 @@ object IsolatedHost {
                 val redirectCookies = cookiesForVisitedHosts(hostsFinal - host.lowercase()).filter {
                     cookiesBefore[it.key] != it
                 }
-                val cookies = (initialCookies + redirectCookies).distinctBy { it.key }
+                // only the clearance of the pages that were opened and the cookies of the extension's own site go back:
+                // a login cookie a redirect picked up on another site stays in the app's browser
+                val cookies = (initialCookies + redirectCookies).distinctBy { it.key }.filter {
+                    registeredHosts == null || ExtensionAccessPolicy.cookieMayReturn(it.name, it.domain, registeredHosts)
+                }
                 if (cloudflareSolve) {
                     // no clearance at all (a clearance that was already there and is still good gives none that is new, and is no failure)
                     if (clearanceMap(hostsFinal).isEmpty()) {
@@ -1566,7 +1734,7 @@ object IsolatedHost {
                 }
                 val latestUserAgent = runCatching { WebViewResolver.webViewUserAgent ?: userAgent }.getOrNull()
                 mapper.createObjectNode().also { n ->
-                    n.set<JsonNode>("final", final?.let { requestNode(it) })
+                    n.set<JsonNode>("final", final?.let { requestNode(it, registeredHosts) })
                     n.set<JsonNode>("cookies", mapper.valueToTree(cookies))
                     n.set<JsonNode>("hosts", mapper.valueToTree(listOf(host)))
                     n.put("userAgent", latestUserAgent)

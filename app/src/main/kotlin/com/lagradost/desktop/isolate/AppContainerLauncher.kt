@@ -86,8 +86,8 @@ object AppContainerLauncher {
      * integrity folder, DLLs looked up in System32 first (a planted DLL next to the program is not picked), every image relocated and the heap and stack laid
      * out at random (bottom-up + high-entropy ASLR), the program ended at the first heap corruption, and no font that is not a system font (font files are
      * a classic way into the kernel). Strict handle checks are turned OFF on purpose: an AppContainer program has them on, and with them on the Java runtime dies (EXCEPTION_INVALID_HANDLE)
-     * when one thread closes a socket another is polling, which OkHttp's connection racing does all the time; the isolation does not depend on them. A start without
-     * these policies is made when this Windows does not know one of them.
+     * when one thread closes a socket another is polling, which OkHttp's connection racing does all the time; the isolation does not depend on them. A Windows that
+     * does not know one of them refuses the start, and the program is then not started at all (fail closed).
      */
     private const val MITIGATIONS = (1L shl 32) or (1L shl 52) or (1L shl 56) or (2L shl 24) or
         (1L shl 8) or (1L shl 12) or (1L shl 16) or (1L shl 20) or (1L shl 48) or (1L shl 60)
@@ -344,52 +344,63 @@ object AppContainerLauncher {
         val info = Memory(24).also { it.clear() }
         val mitigations = Memory(8).also { it.setLong(0, MITIGATIONS) }
 
-        // with the extra policies first; a Windows that does not know one of them refuses the start, then it is made without
-        var created = false
-        var error = 0
-        for (withPolicies in if (!policies || System.getProperty("cloudstream.processpolicies") == "off") listOf(false) else listOf(true, false)) {
-            val count = if (withPolicies) 3 else 2
-            val size = LongByReference()
-            kernel.InitializeProcThreadAttributeList(null, count, 0, size)
-            val list = Memory(size.value)
-            check(kernel.InitializeProcThreadAttributeList(list, count, 0, size)) { "attribute list: error ${Native.getLastError()}" }
-            check(kernel.UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, security, 24, null, null)) { "container attribute: error ${Native.getLastError()}" }
-            check(kernel.UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handles, 24, null, null)) { "handle list: error ${Native.getLastError()}" }
-            if (withPolicies) {
-                check(kernel.UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY, mitigations, 8, null, null)) { "mitigation policy: error ${Native.getLastError()}" }
-            }
-            val startup = Memory(112).also { it.clear(); it.setInt(0, 112); it.setInt(60, STARTF_USESTDHANDLES) }
-            startup.setPointer(80, inRead.value); startup.setPointer(88, outWrite.value); startup.setPointer(96, errWrite.value); startup.setPointer(104, list)
-            created = kernel.CreateProcessW(
-                null, command, null, null, true,
-                EXTENDED_STARTUPINFO_PRESENT or CREATE_NO_WINDOW or CREATE_SUSPENDED or CREATE_UNICODE_ENVIRONMENT,
-                envMemory, WString(workingDir.absolutePath), startup, info,
-            )
-            error = if (created) 0 else Native.getLastError()
-            kernel.DeleteProcThreadAttributeList(list)
-            if (created) { if (!withPolicies) Log.w(TAG, "started without the process policies (this Windows refused them)"); break }
-            if (withPolicies) Log.w(TAG, "the start with process policies failed (Windows error $error): trying without")
-        }
+        // Fail closed: the mitigation policies and the job object are part of the sandbox, not decoration. A start that Windows refuses with
+        // them, or a job that cannot be created, limited or assigned, ends here with no program running — the extension is then not loaded
+        // (see Isolation.cannotSandbox), exactly as when the container itself cannot start. There is no quieter, weaker start to fall back to.
+        require(policies) { "the sandbox is not started without its process policies" }
+        val size = LongByReference()
+        kernel.InitializeProcThreadAttributeList(null, 3, 0, size)
+        val list = Memory(size.value)
+        check(kernel.InitializeProcThreadAttributeList(list, 3, 0, size)) { "attribute list: error ${Native.getLastError()}" }
+        check(kernel.UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, security, 24, null, null)) { "container attribute: error ${Native.getLastError()}" }
+        check(kernel.UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handles, 24, null, null)) { "handle list: error ${Native.getLastError()}" }
+        check(kernel.UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY, mitigations, 8, null, null)) { "mitigation policy: error ${Native.getLastError()}" }
+        val startup = Memory(112).also { it.clear(); it.setInt(0, 112); it.setInt(60, STARTF_USESTDHANDLES) }
+        startup.setPointer(80, inRead.value); startup.setPointer(88, outWrite.value); startup.setPointer(96, errWrite.value); startup.setPointer(104, list)
+        val created = kernel.CreateProcessW(
+            null, command, null, null, true,
+            EXTENDED_STARTUPINFO_PRESENT or CREATE_NO_WINDOW or CREATE_SUSPENDED or CREATE_UNICODE_ENVIRONMENT,
+            envMemory, WString(workingDir.absolutePath), startup, info,
+        )
+        val error = if (created) 0 else Native.getLastError()
+        kernel.DeleteProcThreadAttributeList(list)
         for (theirs in listOf(inRead.value, outWrite.value, errWrite.value)) kernel.CloseHandle(theirs)
         if (!created) {
             for (mine in listOf(inWrite.value, outRead.value, errRead.value)) kernel.CloseHandle(mine)
-            throw IOException("the sandbox program did not start (Windows error $error)")
+            throw IOException("the sandbox program did not start with its process policies (Windows error $error); it is not started without them")
         }
         val process = info.getPointer(0)
         val thread = info.getPointer(8)
         val pid = info.getInt(16)
 
-        val job = jobFor(memoryLimitBytes)
-        if (job != null && !kernel.AssignProcessToJobObject(job, process)) Log.w(TAG, "the job did not take the program (error ${Native.getLastError()})")
+        // the program is still suspended: it is only resumed inside its job, and ended here if the job cannot take it
+        val job = try {
+            jobFor(memoryLimitBytes).also { j ->
+                if (!kernel.AssignProcessToJobObject(j, process)) {
+                    kernel.CloseHandle(j)
+                    throw IOException("the job did not take the sandbox program (Windows error ${Native.getLastError()}); it is not run without the job")
+                }
+            }
+        } catch (t: Throwable) {
+            runCatching { kernel.TerminateProcess(process, 1) }
+            kernel.CloseHandle(thread)
+            kernel.CloseHandle(process)
+            for (mine in listOf(inWrite.value, outRead.value, errRead.value)) kernel.CloseHandle(mine)
+            throw t
+        }
         kernel.ResumeThread(thread)
         kernel.CloseHandle(thread)
         Log.i(TAG, "started process $pid in container ${container.name}")
         return Isolated(process, job, pid, PipeOut(inWrite.value), PipeIn(outRead.value), PipeIn(errRead.value))
     }
 
-    /** A job that ends its program with this app, lets it start no other program, holds it to a memory limit and closes the UI (clipboard, desktop, ...) */
-    private fun jobFor(memoryLimitBytes: Long): Pointer? {
-        val job = kernel.CreateJobObjectW(null, null) ?: return null
+    /**
+     * A job that ends its program with this app, lets it start no other program, holds it to a memory limit and closes the UI (clipboard, desktop, ...).
+     * Throws when the job or its limits cannot be applied: the caller then does not run the program at all (fail closed, as TorrServer is held).
+     */
+    private fun jobFor(memoryLimitBytes: Long): Pointer {
+        val job = kernel.CreateJobObjectW(null, null)
+            ?: throw IOException("the job for the sandbox program could not be created (Windows error ${Native.getLastError()})")
         val limits = Memory(144).also { it.clear() }
         // KILL_ON_JOB_CLOSE (0x2000) | ACTIVE_PROCESS (0x8) | PROCESS_MEMORY (0x100) | DIE_ON_UNHANDLED_EXCEPTION (0x400) | PRIORITY_CLASS (0x20):
         // one process, no crash dialog, and below-normal priority so a busy extension can never make the app's window or the video stutter
@@ -399,7 +410,11 @@ object AppContainerLauncher {
         limits.setLong(112, memoryLimitBytes)
         val ui = Memory(4).also { it.setInt(0, 0xFF) }
         val ok = kernel.SetInformationJobObject(job, 9, limits, 144) && kernel.SetInformationJobObject(job, 4, ui, 4)
-        if (!ok) Log.w(TAG, "job limits not applied (error ${Native.getLastError()})")
+        if (!ok) {
+            val error = Native.getLastError()
+            kernel.CloseHandle(job)
+            throw IOException("the job limits for the sandbox program could not be applied (Windows error $error)")
+        }
         return job
     }
 }

@@ -135,7 +135,17 @@ class CloudflarePass private constructor(private val evenWithoutCookies: Boolean
                     if (length > MAX_BODY) return@use
                     val bytes = r.body.source().let { s -> s.request(MAX_BODY + 1); if (s.buffer.size > MAX_BODY) return@use; s.readByteArray() }
                     out.put("code", r.code).put("message", r.message).put("body", java.util.Base64.getEncoder().encodeToString(bytes))
-                    out.set<JsonNode>("headers", mapper.createArrayNode().also { a -> r.headers.forEach { (k, v) -> if (!k.equals("Content-Encoding", true) && !k.equals("Content-Length", true) && !k.equals("Transfer-Encoding", true)) a.add(mapper.createArrayNode().add(k).add(v)) } })
+                    // the answer's headers go back, except the cookies it set: only a clearance cookie may return to the sandbox,
+                    // a session/login cookie the site set for the app's browser stays in the app
+                    out.set<JsonNode>("headers", mapper.createArrayNode().also { a ->
+                        r.headers.forEach { (k, v) ->
+                            val setCookie = k.equals("Set-Cookie", true)
+                            val clearance = setCookie && com.lagradost.desktop.isolate.ExtensionAccessPolicy.isClearanceCookie(v.substringBefore('=').trim())
+                            if (!k.equals("Content-Encoding", true) && !k.equals("Content-Length", true) && !k.equals("Transfer-Encoding", true) && (!setCookie || clearance)) {
+                                a.add(mapper.createArrayNode().add(k).add(v))
+                            }
+                        }
+                    })
                     android.util.Log.i("CloudflarePass", "${r.code} for ${request.url.host} made by the app for the sandbox (${bytes.size} bytes)")
                 }
             }.onFailure { android.util.Log.w("CloudflarePass", "the app's request for the sandbox failed: $it") }

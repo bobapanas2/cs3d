@@ -411,7 +411,7 @@ class HostAuthoritativeRpcStateSyncTest {
 
         val hostPeer = RpcPeer("test-host", workerToHostIn, hostToWorkerOut) { req ->
             when (req.op) {
-                "webview" -> IsolatedHost.webview(req)
+                "webview" -> IsolatedHost.webview(req, setOf(host))
                 else -> error("unexpected op ${req.op}")
             }
         }
@@ -469,7 +469,7 @@ class HostAuthoritativeRpcStateSyncTest {
 
         val hostPeer = RpcPeer("test-host", workerToHostIn, hostToWorkerOut) { req ->
             when (req.op) {
-                "webview" -> IsolatedHost.webview(req)
+                "webview" -> IsolatedHost.webview(req, setOf(staleHost, failHost))
                 else -> error("unexpected op ${req.op}")
             }
         }
@@ -505,7 +505,7 @@ class HostAuthoritativeRpcStateSyncTest {
     }
 
     @Test
-    fun isolatedHostWebviewReturnsChangedRedirectCookiesAndExcludesUnchangedPreExistingCookies() = runBlocking {
+    fun isolatedHostWebviewReturnsOwnSiteCookiesAndExcludesForeignRedirectCookies() = runBlocking {
         val initialHost = "login-start.example.com"
         val redirectHost = "login-mirror.example.net"
         val unrelatedHost = "unrelated-bank.example.org"
@@ -545,7 +545,7 @@ class HostAuthoritativeRpcStateSyncTest {
 
         val hostPeer = RpcPeer("test-host", workerToHostIn, hostToWorkerOut) { req ->
             when (req.op) {
-                "webview" -> IsolatedHost.webview(req)
+                "webview" -> IsolatedHost.webview(req, setOf(initialHost))
                 else -> error("unexpected op ${req.op}")
             }
         }
@@ -564,10 +564,11 @@ class HostAuthoritativeRpcStateSyncTest {
 
             val returned = reply.get("cookies").map { mapper.treeToValue(it, WebCookie::class.java) }.associateBy { it.name }
             assertEquals("init-1", returned["init_sid"]?.value)
-            assertEquals("fresh-token", returned["mirror_session"]?.value)
-            assertEquals("NONE", returned["mirror_session"]?.sameSite)
-            assertEquals("v2", returned["preexisting_updated"]?.value)
-            assertEquals("STRICT", returned["preexisting_attr"]?.sameSite)
+            // the redirect host is not one of the extension's own sites: its session cookies stay in the app's browser,
+            // only a clearance cookie would come back from there
+            assertFalse("mirror_session" in returned, "Session cookie of a redirect host that is not the extension's site must not leak")
+            assertFalse("preexisting_updated" in returned, "Changed cookie on a foreign redirect host must not leak")
+            assertFalse("preexisting_attr" in returned, "Cookie of a foreign redirect host must not leak")
             assertFalse("preexisting_unchanged" in returned, "Unchanged pre-existing cookie on redirect host must not leak")
             assertFalse("unrelated_secret" in returned, "Unvisited host cookie must not leak")
             assertFalse("unvisited_new" in returned, "New cookie on unvisited host must not leak")
@@ -580,8 +581,7 @@ class HostAuthoritativeRpcStateSyncTest {
             val afterReconcile = WebCookies.all().associateBy { it.name }
             assertFalse("stale_init" in afterReconcile, "Stale cookie on initial host should be reconciled away")
             assertEquals("keep-me", afterReconcile["worker_mirror_keep"]?.value, "Existing worker cookie on redirect host must not be evicted")
-            assertEquals("fresh-token", afterReconcile["mirror_session"]?.value)
-            assertEquals("v2", afterReconcile["preexisting_updated"]?.value)
+            assertEquals("init-1", afterReconcile["init_sid"]?.value)
         } finally {
             hostPeer.close("done")
             workerPeer.close("done")
